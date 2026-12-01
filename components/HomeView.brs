@@ -1,7 +1,8 @@
 ' Home (mirrors the TunerBox web Home screen): live TV keeps playing in the corner with the highlighted
 ' tile's details beside it, then rows: shortcuts, favorites on now, Continue Watching (On Demand and
 ' recordings), new in My Library, sports on now, recent channels, new recordings and what's coming up, in the
-' order (and with the rows hidden) set in TunerBox's Setup. Everything comes from one request (GET /api/home).
+' order (and with the rows hidden) set in TunerBox's Setup. /api/home loads first, then /api/home/sports
+' adds games and scores when the server advertises progressive loading.
 ' The scene only shows Home when TunerBox's "Home screen" setting is on, and
 ' does what a picked tile asks for (this view only draws and moves the selection).
 
@@ -73,6 +74,10 @@ sub init()
     m.top0 = 0
     m.state = "loading"
     m.seq = 0
+    m.navSeq = 0
+    m.homeData = invalid
+    m.homeBaseUrl = ""
+    m.sportsPending = false
     m.tasks = []
     m.bad = {}
     buildNodes()
@@ -130,6 +135,8 @@ sub buildNodes()
             n.big = mkLabel(0, 0, 10, 70, "", 54, true, thm("0xFFFFFFCC"))
             n.big.horizAlign = "center"
             n.pic = mkPoster("scaleToZoom")     ' fill the tile, keep the shape, trim the edges (as the web's object-fit: cover)
+            n.teamLogo1 = mkPoster("scaleToFit")
+            n.teamLogo2 = mkPoster("scaleToFit")
             n.grad = mkRect(0, 0, 10, 72, thm("0x000000B8"))
             n.title = mkLabel(0, 0, 10, 30, "", 24, true, thm("0xFFFFFFFF"))
             n.title.ellipsizeOnBoundary = true
@@ -141,6 +148,8 @@ sub buildNodes()
             n.bar = mkRect(0, 0, 0, 7, m.YELLOW)
             n.logo.observeField("loadStatus", "onImgStatus")
             n.pic.observeField("loadStatus", "onImgStatus")
+            n.teamLogo1.observeField("loadStatus", "onImgStatus")
+            n.teamLogo2.observeField("loadStatus", "onImgStatus")
             for each f in tileFields()
                 n[f].visible = false
                 m.rowsGroup.appendChild(n[f])
@@ -152,7 +161,7 @@ sub buildNodes()
 end sub
 
 function tileFields() as Object
-    return ["ring", "bg", "logo", "big", "pic", "grad", "title", "subt", "badgeBg", "badge", "barBg", "bar"]
+    return ["ring", "bg", "logo", "big", "pic", "teamLogo1", "teamLogo2", "grad", "title", "subt", "badgeBg", "badge", "barBg", "bar"]
 end function
 
 function mkPoster(mode as String) as Object
@@ -186,11 +195,12 @@ sub openHome()
     m.r = minI(1, m.rows.Count() - 1)
     m.top0 = 0
     render()
-    load(true)
+    load()
 end sub
 
 sub closeHome()
     m.seq = m.seq + 1
+    m.sportsPending = false
     m.refreshTimer.control = "stop"
     m.clockTimer.control = "stop"
     m.top.visible = false
@@ -198,23 +208,35 @@ sub closeHome()
 end sub
 
 sub reload()
-    if m.top.visible then load(false)
+    if m.top.visible then load()
 end sub
 
 sub onRefreshTimer()
     ' pictures that failed get another try (TunerBox makes each one the first time it's asked, which can be slow)
     m.bad = {}
-    if m.top.visible then load(false)
+    if m.top.visible then load()
 end sub
 
-sub load(first as Boolean)
+sub load()
     m.seq = m.seq + 1
+    m.sportsPending = false
+    if m.homeBaseUrl <> m.top.baseUrl then
+        m.homeBaseUrl = m.top.baseUrl
+        m.homeData = invalid
+        m.rows = buildRows(invalid)
+        m.r = 0
+        m.cols = {}
+        m.left = {}
+        m.top0 = 0
+        m.state = "loading"
+        render()
+    end if
     t = CreateObject("roSGNode", "LoadTask")
     t.mode = "api"
     t.baseUrl = m.top.baseUrl
-    t.apiPath = "/api/home?recent=" + m.top.recent
+    t.apiPath = "/api/home?recent=" + m.top.recent + "&include_sports=false"
     t.apiTag = "home"
-    t.apiCtx = { seq: m.seq, first: first }
+    t.apiCtx = { seq: m.seq, baseUrl: m.top.baseUrl, navSeq: m.navSeq }
     t.observeField("result", "onLoaded")
     m.tasks.Push(t)
     if m.tasks.Count() > 4 then m.tasks.Shift()
@@ -225,21 +247,101 @@ end sub
 sub onLoaded(event as Object)
     r = event.getData()
     if r = invalid or r.ctx = invalid or r.ctx.seq <> m.seq or not m.top.visible then return
+    if r.ctx.baseUrl <> m.top.baseUrl then return
     if not r.ok or not isAA(r.data) then
         if m.state = "ok" then return      ' keep what's shown
         m.state = "error"
         render()
         return
     end if
+    d = r.data
+    ' Missing marker means an older server already sent its complete Home: never replace it with a
+    ' speculative request to an endpoint it may not have. false also authoritatively clears old sports.
+    m.sportsPending = (d.sports_pending = true)
+    if m.sportsPending and isAA(m.homeData) then retainSports(d, m.homeData)
+    chooseFirst = (m.homeData = invalid and r.ctx.navSeq = m.navSeq)
+    m.homeData = d
     m.state = "ok"
+    showHomeData(chooseFirst)
+    if not m.sportsPending then return
+
+    t = CreateObject("roSGNode", "LoadTask")
+    t.mode = "api"
+    t.baseUrl = m.top.baseUrl
+    t.apiPath = "/api/home/sports"
+    t.apiTag = "homeSports"
+    t.apiCtx = { seq: m.seq, baseUrl: m.top.baseUrl }
+    t.observeField("result", "onSportsLoaded")
+    m.tasks.Push(t)
+    if m.tasks.Count() > 4 then m.tasks.Shift()
+    t.control = "RUN"
+end sub
+
+sub onSportsLoaded(event as Object)
+    r = event.getData()
+    if r = invalid or r.ctx = invalid or r.ctx.seq <> m.seq or not m.top.visible then return
+    if r.ctx.baseUrl <> m.top.baseUrl or not m.sportsPending then return
+    m.sportsPending = false
+    ' A failed or malformed refresh must not erase the last good games/scores.
+    if not r.ok or not isAA(r.data) then
+        m.top.request = { type: "toast", text: "Couldn't load Home sports. Try opening Home again." }
+        render()
+        return
+    end if
+    d = r.data
+    if Type(d.teams) <> "roArray" or Type(d.sports) <> "roArray" or not isAA(d.games_by_channel) then
+        m.top.request = { type: "toast", text: "Couldn't load Home sports. Try opening Home again." }
+        render()
+        return
+    end if
+    m.homeData.teams = d.teams
+    m.homeData.sports = d.sports
+    for each field in ["favorites", "recent"]
+        for each ch in listOf(m.homeData[field])
+            ' Clear scores absent from a successful response, too (games may have ended).
+            ch.game = d.games_by_channel[anyStr(ch.number)]
+        end for
+    end for
+    showHomeData(false)
+end sub
+
+' Keep sports while refreshing, but never attach yesterday's score to a new show on the same channel.
+sub retainSports(d as Object, prior as Object)
+    d.teams = prior.teams
+    d.sports = prior.sports
+    byChannel = {}
+    for each field in ["favorites", "recent"]
+        for each ch in listOf(prior[field])
+            if isAA(ch.game) then byChannel[anyStr(ch.number)] = ch
+        end for
+    end for
+    for each field in ["favorites", "recent"]
+        for each ch in listOf(d[field])
+            old = byChannel[anyStr(ch.number)]
+            if isAA(old) and isAA(ch.now) then
+                if isAA(old.now) then
+                    if anyStr(ch.now.start) <> "" and anyStr(ch.now.start) = anyStr(old.now.start) and anyStr(ch.now.stop) = anyStr(old.now.stop) then ch.game = old.game
+                end if
+            end if
+        end for
+    end for
+end sub
+
+sub showHomeData(chooseFirst as Boolean)
     old = invalid
     key = ""
+    topId = ""
+    if m.top0 < m.rows.Count() then topId = m.rows[m.top0].id
     if m.r < m.rows.Count() then
         old = m.rows[m.r]
         key = itemKey(curItem())
     end if
-    m.rows = buildRows(r.data)
-    if r.ctx.first = true or old = invalid then
+    m.rows = buildRows(m.homeData)
+    m.top0 = minI(m.top0, m.rows.Count() - 1)
+    for i = 0 to m.rows.Count() - 1
+        if m.rows[i].id = topId then m.top0 = i
+    end for
+    if chooseFirst or old = invalid then
         m.r = minI(1, m.rows.Count() - 1)
         m.top0 = 0
     else
@@ -411,12 +513,14 @@ end function
 sub render()
     drawRows()
     drawInfo()
-    if m.rows.Count() >= 3 then
+    if m.rows.Count() > 1 then
         m.msgLbl.text = ""
     else if m.state = "loading" then
         m.msgLbl.text = "Loading..."
     else if m.state = "error" then
         m.msgLbl.text = "Couldn't load Home. Check that TunerBox is running."
+    else if m.sportsPending then
+        m.msgLbl.text = "Loading sports..."
     else
         m.msgLbl.text = "Nothing here yet. Press * on a channel to add it to Favorites. What you watch, record and set reminders for shows up here too."
     end if
@@ -590,6 +694,35 @@ sub drawTile(n as Object, it as Object, x as Integer, y as Integer, w as Integer
         if n.pic.uri <> pic then n.pic.uri = pic
     end if
 
+    teamLogos = [v.logo1, v.logo2]
+    logoCount = 0
+    for each teamLogo in teamLogos
+        if teamLogo <> "" and m.bad[teamLogo] = invalid then logoCount = logoCount + 1
+    end for
+    logoIndex = 0
+    for each teamLogo in teamLogos
+        logoNode = n.teamLogo1
+        if logoIndex = 1 then logoNode = n.teamLogo2
+        validLogo = (teamLogo <> "" and m.bad[teamLogo] = invalid)
+        logoNode.visible = validLogo
+        if validLogo then
+            lw = Int(w * 0.34)
+            lh = Int(h * 0.46)
+            cx = x + Int(w / 2)
+            if logoCount > 1 then
+                cx = x + Int(w * 0.32)
+                if logoIndex = 1 then cx = x + Int(w * 0.68)
+            end if
+            logoNode.translation = [cx - Int(lw / 2), y + Int(h * 0.10)]
+            logoNode.width = lw
+            logoNode.height = lh
+            logoNode.loadWidth = lw
+            logoNode.loadHeight = lh
+            if logoNode.uri <> teamLogo then logoNode.uri = teamLogo
+        end if
+        logoIndex = logoIndex + 1
+    end for
+
     ' name and line under it, over a dark fade when there's a picture; a poster has the name on it
     if poster then
         n.grad.visible = false
@@ -705,7 +838,7 @@ end function
 
 ' what a tile shows: { pic, logo, num, badge, live, dim, title, subt, pct, tone }
 function tileView(it as Object) as Object
-    v = { pic: "", logo: "", num: "", badge: "", live: false, dim: false, title: "", subt: "", pct: 0.0, tone: "" }
+    v = { pic: "", logo: "", logo1: "", logo2: "", num: "", badge: "", live: false, dim: false, title: "", subt: "", pct: 0.0, tone: "" }
     t = it.t
     dot = " " + Chr(183) + " "
     if t = "chan" then
@@ -724,6 +857,7 @@ function tileView(it as Object) as Object
             v.title = anyStr(it.name)
             v.subt = "No information"
         end if
+        if isAA(it.game) then v.subt = joinDot([v.subt, anyStr(it.game.score), anyStr(it.game.detail)], dot)
         v.tone = anyStr(it.name)
     else if t = "vod" then
         if anyStr(it.poster) <> "" then v.pic = m.top.baseUrl + "/api/vod/poster/" + urlEncode(anyStr(it.id))
@@ -750,6 +884,11 @@ function tileView(it as Object) as Object
     else if t = "game" then
         p = it.p
         e = p.event
+        teams = []
+        if isAA(e) then teams = listOf(e.teams)
+        if teams.Count() < 2 then teams = listOf(p.teams)
+        if teams.Count() > 0 then v.logo1 = anyStr(teams[0].logo)
+        if teams.Count() > 1 then v.logo2 = anyStr(teams[1].logo)
         score = ""
         if isAA(e) then score = joinDot([anyStr(e.score), anyStr(e.detail)], dot)
         hasCh = isAA(p.ch)
@@ -833,6 +972,7 @@ sub drawInfo()
             sb = "No information available"
             meta = anyStr(it.number) + " " + chName(it)
         end if
+        if isAA(it.game) then sb = joinDot([sb, anyStr(it.game.score), anyStr(it.game.detail)], sep)
     else if it.t = "vod" then
         title = anyStr(it.name)
         sb = anyStr(it["sub"])     ' a show's episode ("Up next · S2 E4 ..." once the one before it is finished)
@@ -925,6 +1065,7 @@ end sub
 
 ' ============================================================ keys
 sub moveTo(r as Integer, c as Integer)
+    m.navSeq = m.navSeq + 1
     m.r = r
     row = m.rows[r]
     if c >= 0 then m.cols[row.id] = c

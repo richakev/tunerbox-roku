@@ -4674,6 +4674,8 @@ sub onHomeRequest()
     if ty = "close" then
         leaveHome()
         showBanner()
+    else if ty = "toast" then
+        showToast(req.text)
     else if ty = "fav" then
         if anyStr(req.num) <> "" then toggleFav(anyStr(req.num))
     else if ty = "nav" then

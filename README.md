@@ -57,6 +57,10 @@ The same Home screen as the TunerBox web UI, fed by `/api/home`: a top bar with 
 darkened on the left and bottom, with the highlighted tile's details on the left, then rows for favorites on now, your teams on now, Continue Watching
 (On Demand and recordings), sports on now, recent channels, new recordings and what's coming up. Up from the
 first row goes to the shortcuts. It refreshes every minute.
+- Loads non-sports rows first (`/api/home?include_sports=false`), then adds teams, sports and channel
+  scores from `/api/home/sports` when `sports_pending` is true. Refreshes keep the selected tile and
+  prior sports/scores if sports cannot load (channel scores are only retained for the same programme).
+  Older servers without `sports_pending` keep using their complete Home response; no sports request is made.
 - Only there when TunerBox's Setup > Settings **Home screen** is on (read from `/api/settings` at each
   launch). Off: no HOME button, no Home in the menus, and the app starts on live TV.
 - Opens at launch; MENU > **Start on Home (this Roku)** turns that off for this Roku only.
@@ -108,6 +112,17 @@ for this Roku only and is sent as `buf=` on live channel and event streams.
 ## Known gaps
 - Not tested on hardware; the code passes the brighterscript linter only.
 - Streams use format `ts` unless the URL ends in .m3u8; MENU > Stream format overrides.
+
+## Home loading regression checks
+Install the off-Roku `brs` 0.45 interpreter outside this repository, set `NODE_PATH` to its
+`node_modules` directory, then run:
+
+    node tests/run-home-loading.js
+
+This mocks drawing and network tasks, checking progressive loading, older-server compatibility,
+refresh failures, stale responses, selection retention and channel scores. The runner omits two
+unexercised drawing/theme helpers that use syntax unsupported by `brs`. It does not replace a hardware
+check of SceneGraph rendering/focus.
 
 ## Sports & Events
 SPORTS (top bar, `T` on a keyboard, or the guide menu) opens the same panel as the TunerBox web UI, fed by `/api/sports`:
