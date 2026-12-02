@@ -5,6 +5,7 @@
   <script type="text/brightscript" uri="pkg:/components/MainMultiview.brs" />
   <script type="text/brightscript" uri="pkg:/components/MainTimeshift.brs" />
   <script type="text/brightscript" uri="pkg:/components/MainDvr.brs" />
+  <script type="text/brightscript" uri="pkg:/components/MainAlerts.brs" />
   <interface>
     <field id="launchHost" type="string" alwaysNotify="true" onChange="onLaunchHost" />
     <field id="exitApp" type="boolean" alwaysNotify="true" />
@@ -42,6 +43,18 @@
       <Label id="statusLbl" translation="[260,420]" width="1400" height="300" horizAlign="center" vertAlign="top" wrap="true" color="0xFFFFFFFF" font="font:MediumSystemFont" />
     </Group>
 
+    <!-- a favorite team's game starting, or turning close (MainAlerts.brs, TunerBox /api/sports/alerts): over
+         live TV, OK watches it and Back dismisses it -->
+    <Group id="alertCard" visible="false" translation="[1060,80]">
+      <Rectangle width="780" height="244" color="0x0B1D46F2" />
+      <Rectangle width="8" height="244" color="0xFFC845FF" />
+      <Label id="alertKind" translation="[36,16]" width="720" height="38" vertAlign="center" color="0xFFC845FF" font="font:SmallBoldSystemFont" />
+      <Label id="alertTitle" translation="[36,56]" width="720" height="56" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" />
+      <Label id="alertSub" translation="[36,112]" width="720" height="36" vertAlign="center" color="0xC5D3EFFF" font="font:SmallSystemFont" />
+      <Label id="alertWhen" translation="[36,150]" width="720" height="36" vertAlign="center" color="0x9FB3DCFF" font="font:SmallSystemFont" />
+      <Label id="alertKeys" translation="[36,192]" width="720" height="36" vertAlign="center" text="OK  Watch      BACK  Dismiss" color="0xFFC845FF" font="font:SmallBoldSystemFont" />
+    </Group>
+
     <Group id="toast" visible="false">
       <Rectangle id="toastBg" color="0x000000D0" />
       <Label id="toastLbl" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" />
@@ -60,6 +73,10 @@
     </Group>
 
     <Timer id="toastTimer" duration="3" repeat="false" />
+    <!-- favorite teams' games: asked for every other tick (2 min), checked every tick -->
+    <Timer id="alertTimer" duration="60" repeat="true" />
+    <!-- while the game card is up: hides it after 150 s, or as soon as another screen opens -->
+    <Timer id="alertUpTimer" duration="1" repeat="true" />
     <Timer id="retryTimer" duration="2" repeat="false" />
     <Timer id="entryTimer" duration="1.8" repeat="false" />
     <Timer id="guideDelay" duration="8" repeat="false" />

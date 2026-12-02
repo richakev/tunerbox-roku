@@ -48,6 +48,12 @@ sub init()
     m.holdTimer.observeField("fire", "onHoldTimer")
     m.descTimer = m.top.findNode("descTimer")
     m.descTimer.observeField("fire", "onDescTimer")
+    m.artPic = m.top.findNode("artPic")
+    m.artPic.observeField("loadStatus", "onArtStatus")
+    m.artTimer = m.top.findNode("artTimer")
+    m.artTimer.observeField("fire", "onArtTimer")
+    m.artWant = ""          ' the highlighted show's picture address ("" = none)
+    m.artOk = {}            ' addresses that loaded (shown at once when the highlight comes back to them)
     m.descWant = invalid
     m.wholeNum = CreateObject("roRegex", "^\d+$", "")
     m.holdKey = ""
@@ -137,6 +143,14 @@ sub layout()
     m.metaLbl.width = infoW - 240
     m.descLbl.translation = [m.TITLE_X, T + 160]
     m.descLbl.width = infoW
+    m.DESC_W = infoW
+    m.ART_W = 288
+    m.ART_H = 162
+    m.artPic.translation = [R - m.ART_W, T + 160]
+    m.artPic.width = m.ART_W
+    m.artPic.height = m.ART_H
+    m.artPic.loadWidth = m.ART_W
+    m.artPic.loadHeight = m.ART_H
     m.descLbl.height = pb - (T + 160)
     m.clockLbl.translation = [R - 418, T - 6]
     m.dateTopLbl.translation = [R - 418, T + 56]
@@ -305,6 +319,9 @@ end sub
 
 sub closeGuide()
     m.previewTimer.control = "stop"
+    m.artTimer.control = "stop"
+    m.artWant = ""
+    showArt(false)
     m.clockTimer.control = "stop"
     m.jumpTimer.control = "stop"
     holdStop()
@@ -533,6 +550,42 @@ sub wantDesc(idx as Integer, ch as Object, p as Object)
     m.descTimer.control = "start"
 end sub
 
+' the highlighted show's picture: straight away if it loaded before, else after the highlight rests a moment
+sub wantArt(ch as Object, p as Dynamic)
+    u = ""
+    base = anyStr(m.top.artBase)
+    if p <> invalid and base <> "" and m.wholeNum.IsMatch(ch.numStr) then u = base + "/api/art/" + ch.numStr + "/" + anyStr(p.start)
+    m.artWant = u
+    m.artTimer.control = "stop"
+    if u <> "" and m.artOk[u] = true then
+        if m.artPic.uri <> u then m.artPic.uri = u
+        showArt(true)
+    else
+        showArt(false)
+        if u <> "" then m.artTimer.control = "start"
+    end if
+end sub
+
+sub onArtTimer()
+    if m.artWant <> "" and m.artPic.uri <> m.artWant then m.artPic.uri = m.artWant
+end sub
+
+' a show without a picture is a 404: nothing shown, the description keeps its full width
+sub onArtStatus()
+    st = m.artPic.loadStatus
+    u = m.artPic.uri
+    if st = "ready" and u <> "" then
+        m.artOk[u] = true
+        if m.artOk.Count() > 300 then m.artOk = {}
+        if u = m.artWant then showArt(true)
+    end if
+end sub
+
+sub showArt(on as Boolean)
+    m.artPic.visible = on and m.top.visible
+    if on then m.descLbl.width = m.DESC_W - m.ART_W - 24 else m.descLbl.width = m.DESC_W
+end sub
+
 sub onDescTimer()
     w = m.descWant
     m.descWant = invalid
@@ -582,6 +635,7 @@ sub updateInfo(c as Object)
         m.metaLbl.text = plainText(meta)
         m.descLbl.text = plainText(p.desc)
         if anyStr(p.desc) = "" then wantDesc(m.view[m.row], ch, p)
+        wantArt(ch, p)
         if p.rating <> "" then
             showBadge(p.rating)
         else
@@ -593,6 +647,7 @@ sub updateInfo(c as Object)
         m.metaLbl.text = plainText(chText)
         m.descLbl.text = "No guide data for this time slot."
         m.badge.visible = false
+        wantArt(ch, invalid)
     end if
 end sub
 
@@ -1054,6 +1109,9 @@ sub drawPicker()
 end sub
 
 sub pickerInfo()
+    m.artWant = ""
+    m.artTimer.control = "stop"
+    showArt(false)
     m.badge.visible = false
     if m.pickI = 0 then
         if m.favOnly then

@@ -226,12 +226,31 @@ function getObj(path as String, timeoutMs as Integer) as Object
     return ParseJson(txt)
 end function
 
+' Sports & Events: /api/sports and /api/settings, asked for together. result.timing says where the time went
+' (MainScene logs it: on the Roku's console and in TunerBox's log).
 sub loadSports()
     result = { ok: false, data: invalid }
-    d = getObj("/api/sports", 30000)
-    if d <> invalid and d.on_now <> invalid and d.upcoming <> invalid and d.channels <> invalid and d.groups <> invalid then
+    tm = { fetch: 0, kb: 0, parse: 0, settings: 0, rows: "" }
+    clock = CreateObject("roTimespan")
+    base = m.top.baseUrl
+    fSports = startFetch(base + "/api/sports")
+    fSettings = startFetch(base + "/api/settings")
+    txt = finishFetch(fSports, 30000)
+    tm.fetch = clock.TotalMilliseconds()
+    tm.kb = Int(Len(txt) / 1024)
+    clock.Mark()
+    d = invalid
+    if txt <> "" then d = ParseJson(txt)
+    txt = ""
+    tm.parse = clock.TotalMilliseconds()
+    clock.Mark()
+    stTxt = finishFetch(fSettings, 8000)
+    tm.settings = clock.TotalMilliseconds()     ' only the wait left after the sports list (they ran together)
+    if Type(d) = "roAssociativeArray" and d.on_now <> invalid and d.upcoming <> invalid and d.channels <> invalid and d.groups <> invalid then
+        tm.rows = listCount(d.on_now).ToStr() + " on now, " + listCount(d.upcoming).ToStr() + " coming up, " + listCount(d.channels).ToStr() + " channels, " + listCount(d.groups).ToStr() + " event groups"
         ' TunerBox Settings > Sports > "List games you have no channel for" (absent = on)
-        st = getObj("/api/settings", 8000)
+        st = invalid
+        if stTxt <> "" then st = ParseJson(stTxt)
         if Type(st) = "roAssociativeArray" then
             v = st.sports_show_unmatched
             if (Type(v) = "Boolean" or Type(v) = "roBoolean") and v = false then d.show_unmatched = false
@@ -245,9 +264,15 @@ sub loadSports()
         result.data = d
         result.ok = true
     end if
-    print "[TunerBox] sports: ok=" + result.ok.ToStr()
+    result.timing = tm
+    print "[TunerBox] sports: ok=" + result.ok.ToStr() + " /api/sports " + tm.fetch.ToStr() + " ms (" + tm.kb.ToStr() + " KB), parse " + tm.parse.ToStr() + " ms, settings +" + tm.settings.ToStr() + " ms; " + tm.rows
     m.top.result = result
 end sub
+
+function listCount(v as Dynamic) as Integer
+    if Type(v) = "roArray" then return v.Count()
+    return 0
+end function
 
 function nonEmpty(v as Dynamic) as Boolean
     return Type(v) = "roArray" and v.Count() > 0

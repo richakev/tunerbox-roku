@@ -65,6 +65,23 @@ sub init()
     m.logSent = {}
     m.logUa = invalid
     m.recsFromHome = false  ' the Recordings screen was opened from Home: Back goes back to Home
+    ' favorite teams' games popping up (MainAlerts.brs)
+    m.bscore = invalid      ' the banner's score: { key, text, t } (bannerScoreAsk)
+    m.bscoreAsked = ""
+    m.alerts = []
+    m.alertShown = invalid
+    m.alertTicks = 0
+    m.alertUpTicks = 0
+    m.closeAlerts = true
+    m.alertCard = m.top.findNode("alertCard")
+    m.alertKind = m.top.findNode("alertKind")
+    m.alertTitle = m.top.findNode("alertTitle")
+    m.alertSub = m.top.findNode("alertSub")
+    m.alertWhen = m.top.findNode("alertWhen")
+    m.alertTimer = m.top.findNode("alertTimer")
+    m.alertUpTimer = m.top.findNode("alertUpTimer")
+    m.alertTimer.observeField("fire", "onAlertTimer")
+    m.alertUpTimer.observeField("fire", "onAlertUpTimer")
     m.digitsRe = CreateObject("roRegex", "^\d+$", "")
     m.vod = invalid
     m.vodSeq = 0
@@ -1174,6 +1191,8 @@ function bannerInfo(ch as Object) as Object
         info.times = fmtClock(p.start) + dashSep() + fmtClock(p.stop)
         info.pct = (t - p.start) / (p.stop - p.start)
         info.rating = p.rating
+        ' its picture (TunerBox /api/art, every version): the banner shows it only once it loads
+        if Left(ch.url, Len(m.base)) = m.base and m.digitsRe.IsMatch(ch.numStr) then info.art = m.base + "/api/art/" + ch.numStr + "/" + anyStr(p.start)
         nx = progAfter(ch, p.stop)
         if nx <> invalid then info.nextText = "up next: " + nx.title
     else
@@ -1184,6 +1203,10 @@ function bannerInfo(ch as Object) as Object
         end if
     end if
     ' catch-up: on the line under the times (as the web banner's CATCH-UP flag)
+    ' a game on now: its score (bannerScoreAsk), at the front of the details
+    k = "c:" + ch.numStr
+    if m.bscore <> invalid and m.bscore.key = k and nowEpoch() - m.bscore.t < 180 then info.score = m.bscore.text
+    bannerScoreAsk(k)
     d = cuDaysOf(ch.numStr)
     if d > 0 then info.flag = "CATCH-UP " + cuDaysText(d) + "   " + Chr(183) + "   More > Start this show over, or earlier shows in the Guide"
     return info
@@ -1244,6 +1267,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     if m.mode = "rec" then return recKey(key)
 
     if m.mode <> "live" then return false
+    if alertKey(key) then return true       ' a game card is up: OK watches it, Back dismisses it
     if m.mv <> invalid then return mvKey(key)
     if tsKey(key) then return true      ' Play pauses, Rew / FF skip (when TunerBox can: MainTimeshift.brs)
 
@@ -1445,6 +1469,7 @@ sub openGuide(startIdx as Integer, view as Object, title as String)
     setPreviewSize(true)
     info = { chIdx: startIdx, title: title }
     if view <> invalid then info.view = view
+    m.guide.artBase = m.base
     m.guide.callFunc("openGuide", info)
     dvrMarks()
     ' opened before the saved guide was read (that waits for the video to start): read it now, the guide
@@ -1592,6 +1617,7 @@ sub openSports()
     m.sportsGroupName = ""
     m.sports.callFunc("openSports")
     m.gamesAsked = false
+    m.sportsClock = CreateObject("roTimespan")     ' how long until it's on screen (logged in onSportsTaskResult)
     runSportsTask("sports", "")
     runGamesTask()
 end sub
@@ -1850,20 +1876,25 @@ sub onSportsTaskResult(event as Object)
                 if sg then regWrite("sportsServerGames", "1") else regWrite("sportsServerGames", "0")
             end if
             useSportsLayout(r.data.layout)
+            drawT = CreateObject("roTimespan")
             m.sports.data = r.data
+            sportsTiming(r.timing, drawT.TotalMilliseconds())
             ' this Roku skipped its own matching, but TunerBox no longer does it: match them here after all
             if not sg and m.sports.isSameNode(m.sportsEnh) and sportsLeagueSel() <> "" and not m.gamesAsked then runGamesTask()
         else if sportsLeagueSel() <> "" then
+            sportsTiming(r.timing, -1)
             ' live games can still be listed without the TunerBox sports feed
             m.sports.data = { on_now: [], upcoming: [], channels: [], groups: [] }
             showToast("Could not load Sports & Events from TunerBox")
         else
+            sportsTiming(r.timing, -1)
             m.sports.message = "Could not load Sports & Events from TunerBox. Press Back."
         end if
     else if md = "espn" then
         ' TunerBox turned out to match the games itself: the Enhanced layout shows those
         if m.serverGames and m.sports.isSameNode(m.sportsEnh) then return
         sel = t.leagues
+        if m.sportsClock <> invalid then print "[TunerBox] Sports & Events: this Roku's ESPN games in after " + m.sportsClock.TotalMilliseconds().ToStr() + " ms"
         m.sports.games = { ok: (r.ok = true), leagues: sel, leagueNames: leagueNames(sel), hasGuide: (r.hasGuide = true), showUnmatched: (regRead("sportsUnmatched", "1") = "1"), games: r.games }
     else if md = "sgroup" then
         if r.ok = true then
@@ -1890,6 +1921,25 @@ sub onSportsTaskResult(event as Object)
             end if
         end if
     end if
+end sub
+
+' where Sports & Events' time went, on the console and in TunerBox's log (one line each time it's opened)
+sub sportsTiming(tm as Dynamic, drawMs as Integer)
+    if m.sportsClock = invalid then return
+    total = m.sportsClock.TotalMilliseconds()
+    m.sportsClock = invalid
+    msg = "Roku Sports & Events on screen in " + total.ToStr() + " ms"
+    if drawMs < 0 then
+        msg = "Roku Sports & Events couldn't load /api/sports (gave up after " + total.ToStr() + " ms"
+        if Type(tm) = "roAssociativeArray" then msg = msg + "; the request took " + anyStr(tm.fetch) + " ms, " + anyStr(tm.kb) + " KB"
+        msg = msg + ")"
+    else if Type(tm) = "roAssociativeArray" then
+        msg = msg + ": /api/sports " + anyStr(tm.fetch) + " ms (" + anyStr(tm.kb) + " KB), reading it " + anyStr(tm.parse) + " ms, settings +" + anyStr(tm.settings) + " ms, drawing " + drawMs.ToStr() + " ms; " + anyStr(tm.rows)
+    else
+        msg = msg + ", drawing " + drawMs.ToStr() + " ms"
+    end if
+    print "[TunerBox] " + msg
+    clientLog(msg)
 end sub
 
 ' TunerBox says which layout Sports & Events uses ("enhanced"; anything else, or an older TunerBox
@@ -2745,8 +2795,35 @@ sub onPlacesApi(event as Object)
         game = invalid
         if r.ok = true and Type(r.data) = "roAssociativeArray" and Type(r.data.game) = "roAssociativeArray" then game = r.data.game
         m.places = { key: r.ctx.key, game: game }
+        if game <> invalid then bannerScoreAsk(r.ctx.key)     ' a game is on here: its score for the banner
     end if
     if r.ctx.menu = true and m.swf <> invalid and r.ctx.seq = m.swf.seq then swfDone()
+end sub
+
+' ------------------------------------------------------------ the score in the banner
+' Once /api/sports/places says a game is on the channel (TunerBox 1.10.0 and newer; older ones: no score),
+' its scoreline from /api/sports/stats (every version that has places), asked again at most once a minute
+' while the banner is shown. key: placesKey()'s "c:<number>" or "f:<feed key>".
+sub bannerScoreAsk(k as String)
+    if m.places = invalid or m.places.key <> k or m.places.game = invalid then return
+    if m.bscoreAsked = k then return
+    if m.bscore <> invalid and m.bscore.key = k and nowEpoch() - m.bscore.t < 60 then return
+    m.bscoreAsked = k
+    q = "ch="
+    if Left(k, 2) = "f:" then q = "feed="
+    dvrApi("bscore", "/api/sports/stats?" + q + urlEncode(Mid(k, 3)), "", invalid, { key: k })
+end sub
+
+sub bannerScoreGot(r as Object)
+    k = r.ctx.key
+    if m.bscoreAsked = k then m.bscoreAsked = ""
+    g = invalid
+    if r.ok and Type(r.data) = "roAssociativeArray" and Type(r.data.game) = "roAssociativeArray" then g = r.data.game
+    m.bscore = { key: k, text: scoreLine(g), t: nowEpoch() }
+    ' the banner is up on that channel: show it now
+    if m.mode = "live" and m.extern = invalid and placesKey() = k and m.curIdx >= 0 and m.curIdx < m.channels.Count() then
+        m.hud.callFunc("refreshBanner", bannerInfo(m.channels[m.curIdx]))
+    end if
 end sub
 
 ' the places other than what's on now, best first ({ ch } or { f }), for what's playing
@@ -4604,6 +4681,10 @@ sub applySettings(d as Object)
     if d.dvr_enabled <> invalid and GetInterface(d.dvr_enabled, "ifBoolean") <> invalid then dv = d.dvr_enabled
     setFeatures(vo, dv)
     mvSettings(d)
+    ' a favorite team's game turning close pops up again (Setup > Settings > Sports; an older TunerBox: on)
+    m.closeAlerts = true
+    if d.sports_close_alerts <> invalid and GetInterface(d.sports_close_alerts, "ifBoolean") <> invalid then m.closeAlerts = d.sports_close_alerts
+    alertsStart()
     on = false
     v = d.home_screen
     if v <> invalid and GetInterface(v, "ifBoolean") <> invalid then on = v

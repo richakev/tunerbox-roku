@@ -1,5 +1,5 @@
 // Run with: node tests/run-dvr.js (requires brs 0.45: npm install brs@0.45).
-// Two suites, each in its own interpreter (HomeView and the scene's files define functions with the same names).
+// Each suite in its own interpreter (HomeView and the scene's files define functions with the same names).
 const fs = require("fs");
 const path = require("path");
 const brs = require("brs");
@@ -31,3 +31,4 @@ function run(files) {
 
 run(["components/MainDvr.brs", "source/utils.brs", "tests/dvr.brs"]);
 run(["components/HomeView.brs", "source/utils.brs", "tests/recordings-screen.brs"]);
+run(["components/MainAlerts.brs", "source/utils.brs", "tests/alerts.brs"]);

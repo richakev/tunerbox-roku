@@ -20,6 +20,8 @@
     <field id="descReply" type="assocarray" alwaysNotify="true" onChange="onDescReply" />
     <!-- the DVR's recordings to mark: { "<channel number>": [[start, stop, "recording" | "scheduled"]] } -->
     <field id="recMarks" type="assocarray" onChange="onRecMarks" />
+    <!-- TunerBox's address, for the highlighted show's picture (/api/art/<channel>/<start>); "" = no pictures -->
+    <field id="artBase" type="string" />
     <field id="menuRequest" type="string" alwaysNotify="true" />
     <field id="exitRequest" type="boolean" alwaysNotify="true" />
     <!-- a short message for the scene to show as a toast (category filter results) -->
@@ -48,6 +50,8 @@
     <Label id="subLbl" height="42" vertAlign="center" color="0xE6EEFFFF" font="font:MediumSystemFont" />
     <Label id="metaLbl" height="40" vertAlign="center" color="0xFFD84AFF" font="font:SmallSystemFont" />
     <Label id="descLbl" height="170" wrap="true" numLines="4" lineSpacing="4" color="0xF2F6FFFF" font="font:SmallSystemFont" />
+    <!-- the highlighted show's picture, beside its description (only once it has loaded: many shows have none) -->
+    <Poster id="artPic" visible="false" loadDisplayMode="scaleToFit" />
     <Label id="clockLbl" width="418" height="64" horizAlign="right" vertAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
     <Label id="dateTopLbl" width="418" height="34" horizAlign="right" vertAlign="center" color="0xAFC8F5FF" font="font:SmallSystemFont" />
     <Label id="filterLbl" width="398" height="34" horizAlign="right" vertAlign="center" color="0xFFC845FF" font="font:SmallBoldSystemFont" />
@@ -71,5 +75,7 @@
     <Timer id="holdTimer" duration="0.4" repeat="true" />
     <!-- focus rested on a show without a description this long: fetch it (not one request per show scrolled past) -->
     <Timer id="descTimer" duration="0.35" repeat="false" />
+    <!-- the highlight rested on a show this long: load its picture (not one per show scrolled past) -->
+    <Timer id="artTimer" duration="0.4" repeat="false" />
   </children>
 </component>

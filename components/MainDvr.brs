@@ -50,6 +50,10 @@ sub onDvrApi(event as Object)
         dvrGotRules(r)
     else if tag = "retprev" then
         dvrGotPreview(r)
+    else if tag = "alerts" then
+        alertsGot(r)        ' MainAlerts.brs
+    else if tag = "bscore" then
+        bannerScoreGot(r)   ' the score in the banner (MainScene.brs)
     end if
 end sub
 

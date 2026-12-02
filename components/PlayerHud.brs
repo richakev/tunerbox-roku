@@ -22,6 +22,10 @@ sub init()
     m.nextLbl = m.top.findNode("nextLbl")
     m.clockLbl = m.top.findNode("clockLbl")
     m.dateLbl = m.top.findNode("dateLbl")
+    m.artPic = m.top.findNode("artPic")
+    m.artPic.observeField("loadStatus", "onArtStatus")
+    m.artReady = ""         ' the picture address that has loaded (only then is room made for it)
+    m.info = invalid
 
     m.chNum.font.size = 92
     m.titleLbl.font.size = 46
@@ -199,6 +203,17 @@ sub updateVod(info as Object)
     if m.banner.visible and not m.bar.visible then fillBanner(info)
 end sub
 
+sub refreshBanner(info as Object)
+    if m.banner.visible then fillBanner(info)
+end sub
+
+' the picture loaded: lay the banner out again with room for it (a show without one is a 404: no gap)
+sub onArtStatus()
+    if m.artPic.loadStatus <> "ready" then return
+    m.artReady = m.artPic.uri
+    if m.banner.visible and m.info <> invalid and anyStr(m.info.art) = m.artReady then fillBanner(m.info)
+end sub
+
 sub hideAll()
     m.hideTimer.control = "stop"
     m.bar.visible = false
@@ -223,6 +238,17 @@ end sub
 
 ' one row, as the web banner: number, logo card, then title (+ rating), one line of details and the progress
 sub fillBanner(info as Object)
+    m.info = info
+    ' the show's picture: asked for here, shown (and room made for it) once it has loaded
+    art = anyStr(info.art)
+    if art <> "" and m.artPic.uri <> art then m.artPic.uri = art
+    hasArt = (art <> "" and art = m.artReady)
+    artW = 0
+    if hasArt then
+        artW = 224 + 28
+        m.artPic.translation = [1480 - m.inX - 224 - 20, 52]
+    end if
+    m.artPic.visible = hasArt
     m.chNum.width = 0
     m.chNum.text = plainText(info.num)
     x = 40 + Int(m.chNum.boundingRect().width) + 22
@@ -238,7 +264,7 @@ sub fillBanner(info as Object)
 
     ' natural width, truncated before it reaches the clock (leaves room for the rating badge)
     rating = plainText(info.rating)
-    maxW = 1440 - m.inX - x
+    maxW = 1440 - m.inX - x - artW
     if rating <> "" then maxW = maxW - 110
     m.titleLbl.translation = [x, 60]
     m.titleLbl.width = 0
@@ -254,12 +280,13 @@ sub fillBanner(info as Object)
     end if
     sep = " " + Chr(183) + " "
     parts = []
-    for each t in [info.name, info.subtitle, info.times, nxt]
+    ' a game on now: its score first ("BOS 54 - 56 NYK · Q3 4:12")
+    for each t in [info.score, info.name, info.subtitle, info.times, nxt]
         if t <> invalid and t <> "" and not (hasLogo and t = info.name) then parts.Push(t)
     end for
     ' the channel name is in its logo; without one, it leads the details
     m.subLbl.translation = [x, 120]
-    m.subLbl.width = 1460 - m.inX - x
+    m.subLbl.width = 1460 - m.inX - x - artW
     m.subLbl.text = plainText(parts.Join(sep))
     m.nextLbl.translation = [x, 186]
     m.nextLbl.width = 1760 - m.inX - x

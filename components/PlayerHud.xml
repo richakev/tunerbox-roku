@@ -19,6 +19,8 @@
     <function name="hideAll" />
     <function name="showVod" />
     <function name="updateVod" />
+    <!-- the live banner's details again while it's up (a score or a picture that came in), timer untouched -->
+    <function name="refreshBanner" />
   </interface>
   <children>
     <Group id="bar" visible="false" />
@@ -43,6 +45,8 @@
       <Poster id="progBg" uri="pkg:/images/bar.9.png" translation="[300,168]" width="440" height="10" blendColor="0x3A63A8FF" />
       <Poster id="progFill" uri="pkg:/images/bar.9.png" translation="[300,168]" width="0" height="10" blendColor="0xFFC845FF" />
       <Label id="nextLbl" translation="[300,186]" width="1300" height="34" vertAlign="center" color="0x9FB3DCFF" font="font:SmallSystemFont" />
+      <!-- the show's picture beside the clock (TunerBox /api/art), once it has loaded: many shows have none -->
+      <Poster id="artPic" visible="false" width="224" height="126" loadWidth="224" loadHeight="126" loadDisplayMode="scaleToFit" />
       <Label id="clockLbl" translation="[1480,62]" width="400" height="60" horizAlign="right" vertAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
       <Label id="dateLbl" translation="[1480,122]" width="400" height="36" horizAlign="right" vertAlign="center" color="0x9FB3DCFF" font="font:SmallSystemFont" />
     </Group>
