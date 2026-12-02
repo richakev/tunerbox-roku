@@ -18,6 +18,8 @@
          that channel's shows to fetch them for; the scene answers on descReply { idx, descs: { "<start>": text } } -->
     <field id="descRequest" type="assocarray" alwaysNotify="true" />
     <field id="descReply" type="assocarray" alwaysNotify="true" onChange="onDescReply" />
+    <!-- the DVR's recordings to mark: { "<channel number>": [[start, stop, "recording" | "scheduled"]] } -->
+    <field id="recMarks" type="assocarray" onChange="onRecMarks" />
     <field id="menuRequest" type="string" alwaysNotify="true" />
     <field id="exitRequest" type="boolean" alwaysNotify="true" />
     <!-- a short message for the scene to show as a toast (category filter results) -->

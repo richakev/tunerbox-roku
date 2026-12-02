@@ -5,6 +5,8 @@
 ' adds games and scores when the server advertises progressive loading.
 ' The scene only shows Home when TunerBox's "Home screen" setting is on, and
 ' does what a picked tile asks for (this view only draws and moves the selection).
+' With screen "recs" it's the Recordings screen instead (as the web's): Recording now, Continue watching,
+' Recently recorded, a row per show, Other recordings, Coming up and Didn't record, from GET /api/recordings.
 
 sub init()
     themeInit()
@@ -29,9 +31,17 @@ sub init()
         { t: "nav", id: "guide", label: "Guide", info: "What's on, channel by channel" },
         { t: "nav", id: "ondemand", label: "On Demand", info: "Movies and TV shows from your playlists" },
         { t: "nav", id: "sports", label: "Sports & Events", info: "Games on now and coming up, scores and event feeds" },
+        { t: "nav", id: "recordings", label: "Recordings", info: "What's recorded, recording now and coming up" },
         { t: "nav", id: "search", label: "Search", info: "Channels, shows, games, movies and TV shows" },
         { t: "nav", id: "menu", label: "Menu", info: "Favorites, settings and more" }
     ]
+    ' the Recordings screen's top bar
+    m.RNAV = [
+        { t: "nav", id: "tv", label: "Watch TV", info: "Back to full-screen TV" },
+        { t: "nav", id: "series", label: "Series recordings", info: "What each series records, how many recordings it keeps, or stop it" },
+        { t: "nav", id: "guide", label: "Guide", info: "Find a show to record" }
+    ]
+    m.shown = ""            ' the screen whose rows are shown ("home" / "recs")
 
     m.top.previewRect = m.PV
     m.titleLbl = m.top.findNode("titleLbl")
@@ -60,9 +70,7 @@ sub init()
     m.brand2Lbl.font.size = 40
     m.clockLbl.font.size = 30
     m.dateLbl.font.size = 25
-    ' "TunerBox", with "Box" in the accent colour
-    m.brand2Lbl.translation = [m.X0 + m.brandLbl.boundingRect().width, 20]
-    m.NAV_X = m.X0 + m.brandLbl.boundingRect().width + m.brand2Lbl.boundingRect().width + 40
+    drawBrand()
     m.msgLbl.font.size = 32
     m.HINTS = [["OK", "Watch / Open"], ["ARROWS", "Move"], ["*", "Favorite"], ["REW/FF", "Start / end of row"], ["BACK", "Live TV"]]
     buildKeyHints(m.hintsGroup, m.HINTS, 36, m.W)
@@ -81,6 +89,21 @@ sub init()
     m.tasks = []
     m.bad = {}
     buildNodes()
+end sub
+
+'"TunerBox" (with "Box" in the accent colour) on Home, "Recordings" on the Recordings screen; the shortcuts
+' start after it
+sub drawBrand()
+    if m.shown = "recs" then
+        m.brandLbl.text = "Recordings"
+        m.brand2Lbl.visible = false
+        m.NAV_X = m.X0 + m.brandLbl.boundingRect().width + 40
+    else
+        m.brandLbl.text = "Tuner"
+        m.brand2Lbl.visible = true
+        m.brand2Lbl.translation = [m.X0 + m.brandLbl.boundingRect().width, 20]
+        m.NAV_X = m.X0 + m.brandLbl.boundingRect().width + m.brand2Lbl.boundingRect().width + 40
+    end if
 end sub
 
 ' fit inside the overscan insets: narrower rows, the bottom (key hints, last row) moved up
@@ -183,6 +206,15 @@ end sub
 sub openHome()
     homeColors()
     m.bad = {}
+    if m.shown <> m.top.screen then
+        ' the other screen: its own rows, loaded afresh
+        m.shown = m.top.screen
+        m.homeData = invalid
+        m.rows = []
+        m.state = "loading"
+        m.homeBaseUrl = ""
+        drawBrand()
+    end if
     m.top.visible = true
     m.top.setFocus(true)
     m.clockTimer.control = "start"
@@ -235,6 +267,7 @@ sub load()
     t.mode = "api"
     t.baseUrl = m.top.baseUrl
     t.apiPath = "/api/home?recent=" + m.top.recent + "&include_sports=false"
+    if m.shown = "recs" then t.apiPath = "/api/recordings"
     t.apiTag = "home"
     t.apiCtx = { seq: m.seq, baseUrl: m.top.baseUrl, navSeq: m.navSeq }
     t.observeField("result", "onLoaded")
@@ -248,6 +281,8 @@ sub onLoaded(event as Object)
     r = event.getData()
     if r = invalid or r.ctx = invalid or r.ctx.seq <> m.seq or not m.top.visible then return
     if r.ctx.baseUrl <> m.top.baseUrl then return
+    ' Recordings: the list, kept as { recs } for buildRows
+    if m.shown = "recs" and r.ok and Type(r.data) = "roArray" then r.data = { recs: r.data }
     if not r.ok or not isAA(r.data) then
         if m.state = "ok" then return      ' keep what's shown
         m.state = "error"
@@ -366,11 +401,19 @@ end function
 
 function buildRows(d as Dynamic) as Object
     nav = []
-    for each n in m.NAV
-        if n.id <> "ondemand" or m.top.vodOn then nav.Push(n)
-    end for
+    if m.shown = "recs" then
+        nav.Append(m.RNAV)
+    else
+        for each n in m.NAV
+            if (n.id <> "ondemand" or m.top.vodOn) and (n.id <> "recordings" or m.top.dvrOn) then nav.Push(n)
+        end for
+    end if
     rows = [{ id: "nav", label: "", poster: false, items: nav }]
     if not isAA(d) then return rows
+    if m.shown = "recs" then
+        recRows(rows, listOf(d.recs))
+        return rows
+    end if
     order = rowIds()
     if Type(d.rows) = "roArray" then order = d.rows
     for each id in order
@@ -413,6 +456,66 @@ function makeRow(d as Object, id as String) as Dynamic
     end if
     return invalid
 end function
+
+' the Recordings screen's rows (as the web's 49-recordings.js). /api/recordings lists what's recording, then
+' what's coming up (soonest first), then the rest (newest first).
+sub recRows(rows as Object, list as Object)
+    onNow = []
+    cont = []
+    recent = []
+    coming = []
+    failed = []
+    shows = {}
+    order = []
+    for each x in list
+        if isAA(x) then
+            st = anyStr(x.status)
+            it = {}
+            it.Append(x)
+            it.art = (anyStr(x.image) <> "")
+            if st = "recording" then
+                it.t = "sched"
+                onNow.Push(it)
+            else if st = "scheduled" then
+                it.t = "sched"
+                coming.Push(it)
+            else if st = "failed" then
+                it.t = "failed"
+                failed.Push(it)
+            else if (st = "done" or st = "cancelled") and anyStr(x.file) <> "" then
+                it.t = "rec"
+                recent.Push(it)
+                if not truthy(x.watched) and numv(x.position) > m.RESUME_MIN then cont.Push(it)
+                k = LCase(anyStr(x.title))
+                if shows[k] = invalid then
+                    shows[k] = []
+                    order.Push(k)
+                end if
+                shows[k].Push(it)
+            end if
+        end if
+    end for
+    addRow(rows, "rnow", "Recording now", false, onNow)
+    addRow(rows, "rcont", "Continue watching", false, cont)
+    first = []
+    for each it in recent
+        if first.Count() < 20 then first.Push(it)
+    end for
+    addRow(rows, "rnew", "Recently recorded", false, first)
+    ' a row for each show with more than one recording; the rest together
+    others = []
+    for each k in order
+        lst = shows[k]
+        if lst.Count() > 1 then
+            addRow(rows, "rs:" + k, anyStr(lst[0].title) + " (" + lst.Count().ToStr() + ")", false, lst)
+        else
+            others.Push(lst[0])
+        end if
+    end for
+    addRow(rows, "rother", "Other recordings", false, others)
+    addRow(rows, "rcoming", "Coming up", false, coming)
+    addRow(rows, "rfailed", "Didn't record", false, failed)
+end sub
 
 function gameItems(list as Dynamic) as Object
     out = []
@@ -517,8 +620,12 @@ sub render()
         m.msgLbl.text = ""
     else if m.state = "loading" then
         m.msgLbl.text = "Loading..."
+    else if m.state = "error" and m.shown = "recs" then
+        m.msgLbl.text = "Couldn't load the recordings. Check that TunerBox is running."
     else if m.state = "error" then
         m.msgLbl.text = "Couldn't load Home. Check that TunerBox is running."
+    else if m.shown = "recs" then
+        m.msgLbl.text = "No recordings yet. Press Record on a show in the guide, or OK on it and pick Record."
     else if m.sportsPending then
         m.msgLbl.text = "Loading sports..."
     else
@@ -918,7 +1025,10 @@ function tileView(it as Object) as Object
             v.pic = artUri(num, anyStr(it.start))
         end if
         v.live = (anyStr(it.status) = "recording")
-        if v.live then
+        if t = "failed" then
+            v.badge = "FAILED"
+            v.dim = true
+        else if v.live then
             v.badge = "RECORDING"
         else if t = "sched" then
             v.badge = "REC"
@@ -957,6 +1067,7 @@ sub drawInfo()
     sep = "  " + Chr(183) + "  "
     if it = invalid then
         title = "Home"
+        if m.shown = "recs" then title = "Recordings"
     else if it.t = "nav" then
         title = it.label
         sb = it.info
@@ -1014,7 +1125,11 @@ sub drawInfo()
         sb = anyStr(it.subtitle)
         startAt = Int(numv(it.start))
         st = "Will be recorded"
-        if it.t = "remind" then
+        if anyStr(it.conflict) <> "" then st = "CONFLICT: " + anyStr(it.conflict)
+        if it.t = "failed" then
+            st = "Didn't record"
+            if anyStr(it.error) <> "" then sb = anyStr(it.error)
+        else if it.t = "remind" then
             st = "Reminder set"
         else if anyStr(it.status) = "recording" then
             st = "Recording now"

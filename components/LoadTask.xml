@@ -3,7 +3,7 @@
   <script type="text/brightscript" uri="pkg:/components/LoadTask.brs" />
   <script type="text/brightscript" uri="pkg:/source/utils.brs" />
   <interface>
-    <!-- "search" = GET /api/search; "sports" / "sgroup" / "scheck" / "scheckstate" / "record" = Sports & Events + DVR; "espn" = ESPN scoreboards matched to the guide; "favs" = GET favorites, "setfav" = POST favorite; "boot" = channel list (cache -> sidecar -> M3U); "guide" = programme guide (background); "savedguide" = the guide saved on this Roku (result { guideOnly, guide }) -->
+    <!-- "search" = GET /api/search; "sports" / "sgroup" / "scheck" / "scheckstate" = Sports & Events; "recinfo" = what the DVR has for one show (recNumber, recStart, recStop, recTitle); "espn" = ESPN scoreboards matched to the guide; "favs" = GET favorites, "setfav" = POST favorite; "boot" = channel list (cache -> sidecar -> M3U); "guide" = programme guide (background); "savedguide" = the guide saved on this Roku (result { guideOnly, guide }) -->
     <field id="mode" type="string" value="boot" />
     <field id="baseUrl" type="string" />
     <field id="useCache" type="boolean" value="true" />
@@ -24,6 +24,8 @@
     <field id="searchQuery" type="string" />
     <field id="recNumber" type="string" />
     <field id="recStart" type="string" />
+    <field id="recStop" type="string" />
+    <field id="recTitle" type="string" />
     <!-- "api" = GET apiPath (or POST apiBody when set); apiTag / apiCtx come back in result -->
     <field id="apiPath" type="string" />
     <field id="apiBody" type="string" />

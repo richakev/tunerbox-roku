@@ -32,8 +32,8 @@ sub loadData()
         startSportsCheck()
     else if mode = "scheckstate" then
         loadSportsCheckState()
-    else if mode = "record" then
-        postRecord()
+    else if mode = "recinfo" then
+        loadRecInfo()
     else if mode = "search" then
         loadSearch()
     else if mode = "espn" then
@@ -299,12 +299,78 @@ sub loadSearch()
     m.top.result = result
 end sub
 
-sub postRecord()
-    result = { ok: false }
-    body = FormatJson({ number: Val(m.top.recNumber, 10), start: Val(m.top.recStart, 10) })
-    txt = postText(m.top.baseUrl + "/api/recordings", body, 15000)
-    if txt <> "" then result.ok = true
-    print "[TunerBox] record " + m.top.recNumber + " @" + m.top.recStart + " ok=" + result.ok.ToStr()
+' what the DVR is doing with one show, for the Record dialog: result { ok, info: { recording, rule }, exact }.
+' TunerBox (richakev's fork, pasiegel's testing) answers GET /api/recordings/for-program/<n>/<start> (exact:
+' true). Older ones (pasiegel v1.10.0 and earlier) 404 it: the recording is picked from GET /api/recordings
+' and the series rule from GET /api/rules (both in every version), as the web TV does.
+sub loadRecInfo()
+    result = { ok: false, info: invalid, exact: false, ctx: m.top.apiCtx }
+    base = m.top.baseUrl
+    num = m.top.recNumber
+    startAt = Val(m.top.recStart, 10)
+    stopAt = Val(m.top.recStop, 10)
+    if stopAt <= startAt then stopAt = startAt + 1
+    title = m.top.recTitle
+    txt = fetchText(base + "/api/recordings/for-program/" + num + "/" + m.top.recStart + "?stop=" + stopAt.ToStr() + "&title=" + urlEncode(title), 10000)
+    d = invalid
+    if txt <> "" then d = ParseJson(txt)
+    if Type(d) = "roAssociativeArray" and d.DoesExist("recording") then
+        result.info = d
+        result.exact = true
+        result.ok = true
+        m.top.result = result
+        return
+    end if
+    rows = invalid
+    txt = fetchText(base + "/api/recordings", 15000)
+    if txt <> "" then rows = ParseJson(txt)
+    if Type(rows) <> "roArray" then
+        m.top.result = result
+        return
+    end if
+    best = invalid
+    bestRank = 9
+    for each r in rows
+        if Type(r) = "roAssociativeArray" and anyStr(r.number) = num and epochOf(r.start) < stopAt and epochOf(r.stop) > startAt then
+            st = anyStr(r.status)
+            rank = 9
+            if st = "recording" then
+                rank = 0
+            else if st = "scheduled" then
+                rank = 1
+            else if (st = "done" or st = "cancelled") and anyStr(r.file) <> "" then
+                rank = 2
+            end if
+            if rank < bestRank then
+                best = r
+                bestRank = rank
+            end if
+        end if
+    end for
+    rule = invalid
+    if best <> invalid and title = "" then title = anyStr(best.title)
+    rtxt = fetchText(base + "/api/rules", 10000)
+    rules = invalid
+    if rtxt <> "" then rules = ParseJson(rtxt)
+    if Type(rules) = "roArray" then
+        ' the recording's own rule, else one for the same title on this channel or any channel (as dvr.for_program)
+        for each u in rules
+            if Type(u) = "roAssociativeArray" and best <> invalid and anyStr(best.rule_id) <> "" and anyStr(u.id) = anyStr(best.rule_id) then rule = u
+        end for
+        if rule = invalid and title <> "" then
+            for each u in rules
+                if Type(u) = "roAssociativeArray" and LCase(anyStr(u.title)) = LCase(title) then
+                    if anyStr(u.number) = num then
+                        rule = u
+                    else if anyStr(u.number) = "" and rule = invalid then
+                        rule = u
+                    end if
+                end if
+            end for
+        end if
+    end if
+    result.info = { recording: best, rule: rule }
+    result.ok = true
     m.top.result = result
 end sub
 
@@ -952,7 +1018,12 @@ sub callApi()
     result = { ok: false, data: invalid, tag: m.top.apiTag, ctx: m.top.apiCtx }
     url = m.top.baseUrl + m.top.apiPath
     if m.top.apiMethod = "DELETE" then
-        txt = deleteText(url, 15000)
+        res = deleteFull(url, 15000)
+        txt = res.text
+        if res.code >= 400 then
+            e = ParseJson(res.body)
+            if Type(e) = "roAssociativeArray" and e.detail <> invalid and GetInterface(e.detail, "ifString") <> invalid then result.detail = e.detail
+        end if
     else if m.top.apiBody <> "" then
         res = postFull(url, m.top.apiBody, 15000)
         txt = res.text
@@ -1072,26 +1143,29 @@ function postFull(url as String, body as String, timeoutMs as Integer) as Object
     return out
 end function
 
-function deleteText(url as String, timeoutMs as Integer) as String
+' DELETE: { code, text (the reply when it's 2xx, "{}" for an empty one, else ""), body (the reply whatever the code) }
+function deleteFull(url as String, timeoutMs as Integer) as Object
+    out = { code: 0, text: "", body: "" }
     xfer = CreateObject("roUrlTransfer")
     port = CreateObject("roMessagePort")
     xfer.SetPort(port)
     xfer.SetUrl(url)
+    xfer.RetainBodyOnError(true)
     xfer.SetRequest("DELETE")
     if xfer.AsyncGetToString() then
         msg = Wait(timeoutMs, port)
         if Type(msg) = "roUrlEvent" then
-            code = msg.GetResponseCode()
-            if code >= 200 and code < 300 then
-                txt = msg.GetString()
-                if txt = "" then txt = "{}"
-                return txt
+            out.code = msg.GetResponseCode()
+            out.body = msg.GetString()
+            if out.code >= 200 and out.code < 300 then
+                out.text = out.body
+                if out.text = "" then out.text = "{}"
             end if
         else
             xfer.AsyncCancel()
         end if
     end if
-    return ""
+    return out
 end function
 
 ' ============================================================ boot (channels)

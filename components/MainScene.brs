@@ -50,6 +50,22 @@ sub init()
     m.rec = invalid
     m.inStandby = false
     m.homeTasks = []
+    ' DVR (MainDvr.brs): the Record dialog, series settings, the Recordings screen, guide marks, busy prompt
+    m.dvrTasks = []
+    m.rdSeq = 0
+    m.rdReq = invalid
+    m.rdDlg = invalid
+    m.serRule = invalid
+    m.serField = ""
+    m.serList = []
+    m.retReq = invalid
+    m.busyFor = ""          ' the stream /api/busy was asked about (once, until it plays or the prompt shows)
+    m.busyWait = ""
+    m.busyOpts = []
+    m.logSent = {}
+    m.logUa = invalid
+    m.recsFromHome = false  ' the Recordings screen was opened from Home: Back goes back to Home
+    m.digitsRe = CreateObject("roRegex", "^\d+$", "")
     m.vod = invalid
     m.vodSeq = 0
     m.vodTasks = []
@@ -916,6 +932,7 @@ end sub
 sub onVideoState()
     st = m.video.state
     ccApply()                   ' a new stream: multiview or On Demand may have started or ended
+    if st = "error" then logVideoError()
     if m.rec <> invalid then
         recState(st)
         return
@@ -930,21 +947,30 @@ sub onVideoState()
     end if
     if st = "playing" then
         m.retries = 0
+        m.busyFor = ""
         tsPlaying()
         if m.savedGuideWait then startSavedGuide()
     else if st = "error" or st = "finished" then
-        ' a live channel with backups: one more try on this feed, then the next feed in Setup's order
-        if m.extern = invalid and m.playIdx >= 0 and m.retries >= 1 and m.alt < chAlts(m.playIdx) then
-            m.retryTimer.control = "stop"
-            showToast("Trying backup feed " + (m.alt + 1).ToStr() + "...")
-            playChannelFeed(m.playIdx, m.alt + 1)
-        else if m.retries < 3 then
-            m.retries = m.retries + 1
-            m.retryTimer.control = "stop"
-            m.retryTimer.control = "start"
-        else
-            showToast("Channel unavailable")
-        end if
+        ' every connection in use? TunerBox says (MainDvr.brs), then this carries on or offers what's on instead
+        if busyAsk() then return
+        liveFailed()
+    end if
+end sub
+
+' a live stream stopped or wouldn't start: try again, then the channel's backup feeds
+sub liveFailed()
+    ' a live channel with backups: one more try on this feed, then the next feed in Setup's order
+    if m.extern = invalid and m.playIdx >= 0 and m.retries >= 1 and m.alt < chAlts(m.playIdx) then
+        m.retryTimer.control = "stop"
+        showToast("Trying backup feed " + (m.alt + 1).ToStr() + "...")
+        playChannelFeed(m.playIdx, m.alt + 1)
+    else if m.retries < 3 then
+        m.retries = m.retries + 1
+        m.retryTimer.control = "stop"
+        m.retryTimer.control = "start"
+    else
+        m.busyFor = ""
+        showToast("Channel unavailable")
     end if
 end sub
 
@@ -1348,9 +1374,9 @@ sub hudAction(id as String)
         openFavorites()
     else if id = "fav" then
         toggleFavCurrent()
-    else if id = "dvr" then
+    else if id = "dvr" or id = "recordings" then
         m.hud.callFunc("hideAll")
-        showDvr()
+        openRecordings()
     else if id = "menu" then
         m.hud.callFunc("hideAll")
         showMenu()
@@ -1420,6 +1446,7 @@ sub openGuide(startIdx as Integer, view as Object, title as String)
     info = { chIdx: startIdx, title: title }
     if view <> invalid then info.view = view
     m.guide.callFunc("openGuide", info)
+    dvrMarks()
     ' opened before the saved guide was read (that waits for the video to start): read it now, the guide
     ' fills in when it's in
     if m.savedGuideWait then startSavedGuide()
@@ -1911,7 +1938,7 @@ sub onSportsRequest()
         if p.start > nowEpoch() + 60 and not m.dvrOn then
             showToast("Hasn't started yet: " + fmtDay(p.start) + " " + fmtClock(p.start))
         else if p.start > nowEpoch() + 60 then
-            m.recReq = { num: num, start: p.start, title: p.title }
+            m.recReq = { num: num, p: p }
             showDialog("sprec", p.title, [fmtDay(p.start) + "  " + fmtClock(p.start) + dashSep() + fmtClock(p.stop), num + " " + p.ch.name, "Hasn't started yet."], ["Record", "Cancel"], ["record", "cancel"])
         else
             watchChannelNum(num, p.ch.name)
@@ -2197,7 +2224,7 @@ sub onSearchRequest()
     else if ty = "program" then
         p = req.prog
         if p.start > nowEpoch() + 60 then
-            m.srReq = { num: req.num, name: req.name, start: p.start, title: p.title }
+            m.srReq = { num: req.num, name: req.name, p: p }
             buttons = ["Watch channel now", "Cancel"]
             actions = ["watch", "cancel"]
             if m.dvrOn then
@@ -2225,48 +2252,7 @@ sub searchWatch(num as String, name as String)
     end if
 end sub
 
-' ============================================================ DVR (hook point)
-' TODO: wire these to your DVR / recording API.
-sub dvrRecord(chIdx as Integer, prog as Object)
-    if prog = invalid then
-        showToast("Nothing to record in this slot")
-        return
-    end if
-    if chIdx < 0 or chIdx >= m.channels.Count() then return
-    dvrRecordRaw(m.channels[chIdx].numStr, prog.start, prog.title)
-end sub
-
-' schedule a recording on TunerBox (POST /api/recordings {number, start})
-sub dvrRecordRaw(num as String, startAt as Integer, title as String)
-    if not m.dvrOn then
-        showToast("Recordings are off. Turn them on in TunerBox Setup > Settings > DVR.")
-        return
-    end if
-    t = CreateObject("roSGNode", "LoadTask")
-    t.mode = "record"
-    t.baseUrl = m.base
-    t.recNumber = num
-    t.recStart = startAt.ToStr()     ' Str() would send "1.794834e+09"
-    t.observeField("result", "onRecordResult")
-    m.sportsTasks.Push(t)
-    if m.sportsTasks.Count() > 12 then m.sportsTasks.Shift()
-    m.recTitle = title
-    t.control = "RUN"
-end sub
-
-sub onRecordResult(event as Object)
-    r = event.getData()
-    if r <> invalid and r.ok = true then
-        showToast("Recording scheduled: " + m.recTitle)
-    else
-        showToast("Could not schedule recording")
-    end if
-end sub
-
-sub showDvr()
-    showDialog("info", "DVR", ["DVR isn't connected to a backend yet.", "Implement dvrRecord() in MainScene.brs to schedule recordings."], ["OK"], ["close"])
-end sub
-
+' ============================================================ DVR: MainDvr.brs
 ' ============================================================ dialogs
 ' dialogs in the theme's colours (as the web's dialogs)
 function dialogPalette() as Object
@@ -2364,6 +2350,7 @@ sub onDlgButton()
     if kind = "host" or kind = "jump" or kind = "vodsearch" then txt = dlg.text
     dlg.close = true
 
+    if dvrDialog(kind, action) then return
     if kind = "host" then
         if action = "ok" and txt.Trim() <> "" then
             regWrite("host", txt.Trim())
@@ -2401,7 +2388,7 @@ sub onDlgButton()
     else if kind = "srec" then
         if m.srReq <> invalid then
             if action = "record" then
-                dvrRecordRaw(m.srReq.num, m.srReq.start, m.srReq.title)
+                recordShow(m.srReq.num, m.srReq.p)
             else if action = "watch" then
                 searchWatch(m.srReq.num, m.srReq.name)
             end if
@@ -2424,12 +2411,12 @@ sub onDlgButton()
                 if Left(action, 1) = "w" then
                     watchChannelNum(c.number, c.name)
                 else
-                    dvrRecordRaw(c.number, c.start, g.title)
+                    recordShow(anyStr(c.number), { start: c.start, stop: c.stop, title: g.title })
                 end if
             end if
         end if
     else if kind = "sprec" then
-        if action = "record" and m.recReq <> invalid then dvrRecordRaw(m.recReq.num, m.recReq.start, m.recReq.title)
+        if action = "record" and m.recReq <> invalid then recordShow(m.recReq.num, m.recReq.p)
         m.recReq = invalid
     else if kind = "vod" then
         if m.mode = "ondemand" then m.od.dialogAction = action
@@ -2650,6 +2637,7 @@ function menuItems() as Object
         if m.extern = invalid and chAlts(m.playIdx) > 0 then v = (m.alt + 1).ToStr() + " of " + (chAlts(m.playIdx) + 1).ToStr()
         items.Push({ id: "feeds", label: "Switch feed", value: v })
     end if
+    if m.dvrOn then items.Push({ id: "recordings", label: "Recordings" })
     items.Append([
         { id: "favorites", label: "Favorites" },
         { id: "gamestats", label: "Game stats & live scores" },
@@ -3246,6 +3234,8 @@ sub runMenuAction(action as String)
         loadAll()
     else if action = "favorites" then
         openFavorites()
+    else if action = "recordings" then
+        openRecordings()
     else if action = "gamestats" then
         openStats()
     else if action = "jump" then
@@ -4513,8 +4503,14 @@ sub onHomeApi(event as Object)
         if r.ok and Type(r.data) = "roAssociativeArray" then applySettings(r.data)
         m.homeAuto = false
     else if r.tag = "hchange" then
-        if r.ok then showToast(r.ctx.ok) else showToast(r.ctx.fail)
-        if m.mode = "home" then m.home.callFunc("reload")
+        if r.ok then
+            showToast(r.ctx.ok)
+        else if r.detail <> invalid then
+            showToast(r.ctx.fail + ": " + r.detail)
+        else
+            showToast(r.ctx.fail)
+        end if
+        dvrChanged()
     else if r.tag = "catchup" then
         ' an older TunerBox has no /api/catchup: no catch-up
         if r.ok and Type(r.data) = "roAssociativeArray" and r.data.detail = invalid then
@@ -4563,6 +4559,17 @@ sub setFeatures(vodOn as Boolean, dvrOn as Boolean)
     if dvrOn <> m.dvrOn then
         m.dvrOn = dvrOn
         if dvrOn then regWrite("dvrOn", "1") else regWrite("dvrOn", "0")
+        m.home.dvrOn = dvrOn
+        if not dvrOn then m.guide.recMarks = {}
+        if m.mode = "home" then
+            if not dvrOn and m.home.screen = "recs" then
+                m.recsFromHome = false
+                leaveHome()
+                showBanner()
+            else
+                m.home.callFunc("reload")
+            end if
+        end if
     end if
     if vodOn = m.vodOn then return
     m.vodOn = vodOn
@@ -4614,8 +4621,14 @@ sub applySettings(d as Object)
 end sub
 
 sub openHome()
+    openHomeScreen("home")
+end sub
+
+' Home, or the Recordings screen (screen "recs": the same view with the recordings' rows, MainDvr.brs)
+sub openHomeScreen(screen as String)
     if m.mode = "boot" or m.mode = "needhost" or m.mode = "error" or m.mode = "fitcal" or m.mode = "vod" or m.mode = "rec" then return
-    if not m.homeOn then
+    if screen = "home" then m.recsFromHome = false
+    if screen = "home" and not m.homeOn then
         ' Home is off in TunerBox: the guide, as the web screens do
         if m.mode <> "guide" then openGuide(m.curIdx, invalid, "")
         return
@@ -4632,6 +4645,8 @@ sub openHome()
     m.mode = "home"
     m.home.baseUrl = m.base
     m.home.recent = regRead("recent", "")
+    m.home.dvrOn = m.dvrOn
+    m.home.screen = screen
     m.home.callFunc("openHome")
     setPanelPreview(m.home)
 end sub
@@ -4662,8 +4677,10 @@ end sub
 function backToHome() as Boolean
     if not m.returnHome then return false
     m.returnHome = false
-    if not m.homeOn or m.mode <> "live" then return false
-    openHome()
+    scr = m.home.screen
+    if scr <> "recs" then scr = "home"
+    if m.mode <> "live" or (scr = "home" and not m.homeOn) then return false
+    openHomeScreen(scr)
     return true
 end function
 
@@ -4672,8 +4689,15 @@ sub onHomeRequest()
     if req = invalid or m.mode <> "home" then return
     ty = req.type
     if ty = "close" then
-        leaveHome()
-        showBanner()
+        if m.home.screen = "recs" and m.recsFromHome and m.homeOn then
+            ' Back from Recordings opened on Home: Home again
+            m.recsFromHome = false
+            openHomeScreen("home")
+        else
+            m.recsFromHome = false
+            leaveHome()
+            showBanner()
+        end if
     else if ty = "toast" then
         showToast(req.text)
     else if ty = "fav" then
@@ -4721,6 +4745,10 @@ sub homeNav(id as String)
         openSearch()
     else if id = "menu" then
         showMenu()
+    else if id = "recordings" then
+        openRecordings()
+    else if id = "series" then
+        dvrSeriesList()
     end if
 end sub
 
@@ -4751,6 +4779,8 @@ sub homePick(it as Object)
         end if
     else if t = "rec" then
         homeRecDialog(it)
+    else if t = "failed" then
+        homeFailedDialog(it)
     else if t = "game" then
         homeGame(it.p)
     else
@@ -4809,6 +4839,11 @@ sub homeRecDialog(it as Object)
     if resume then
         buttons.Push("Remove from Continue Watching")
         actions.Push("forget")
+    end if
+    ' a series' recording (the Recordings screen has rule_id; Home's rows don't): its settings
+    if anyStr(it.rule_id) <> "" then
+        buttons.Push("Series settings")
+        actions.Push("series")
     end if
     buttons.Append(["Delete recording", "Close"])
     actions.Append(["delete", "close"])
@@ -4873,6 +4908,8 @@ sub homeDialogAction(kind as String, action as String, it as Object)
             homeApi("hchange", "/api/recordings/" + id + "/progress", "POST", { position: 0, duration: numv(it.duration) }, { ok: "Removed from Continue Watching", fail: "Couldn't reach TunerBox" })
         else if action = "delete" then
             homeApi("hchange", "/api/recordings/" + id + "?delete=1", "DELETE", invalid, { ok: "Recording deleted", fail: "Couldn't delete the recording" })
+        else if action = "series" then
+            dvrSeriesById(anyStr(it.rule_id))
         end if
     else if kind = "hsched" then
         if action = "watch" then

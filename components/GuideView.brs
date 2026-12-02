@@ -62,6 +62,7 @@ sub init()
     m.minT = 0
     m.maxT = 0
     m.cuDays = {}           ' catch-up days by channel number (TunerBox /api/catchup)
+    m.recMarks = {}         ' recordings by channel number (recMarks): a REC tag on the show recording now, a dot on one set to record
     m.cuMax = 0
     m.dataMax = 0
     m.jumpBuf = ""
@@ -189,6 +190,26 @@ sub onGuideData()
         if m.genre <> "" then refilter(false) else redraw()
     end if
 end sub
+
+sub onRecMarks()
+    m.recMarks = m.top.recMarks
+    if m.recMarks = invalid then m.recMarks = {}
+    if m.top.visible and m.view.Count() > 0 then redraw()
+end sub
+
+' "recording" / "scheduled" when the DVR has show p on this channel, else ""
+function recMark(num as String, p as Object) as String
+    lst = m.recMarks[num]
+    if lst = invalid then return ""
+    out = ""
+    for each k in lst
+        if k[0] < p.stop and k[1] > p.start and k[0] >= p.start - 300 then
+            if k[2] = "recording" then return "recording"
+            out = "scheduled"
+        end if
+    end for
+    return out
+end function
 
 sub onCuDays()
     m.cuDays = m.top.cuDays
@@ -362,11 +383,25 @@ sub redraw()
             if w < 4 then w = 4
             c.rect = mkRect(x, y, w, h, c.base)
             m.rowsGroup.appendChild(c.rect)
+            ' recording now: a red REC tag; set to record: a red dot (as the web guide)
+            off = 0
+            mk = ""
+            if c.prog <> invalid then mk = recMark(ch.numStr, c.prog)
+            if mk = "recording" and w > 110 then
+                m.rowsGroup.appendChild(mkRect(x + 10, y + Int((h - 32) / 2), 66, 32, thm("0xE03131FF")))
+                tag = mkLabel(x + 10, y + Int((h - 32) / 2), 66, 32, "REC", 22, true, thm("0xFFFFFFFF"))
+                tag.horizAlign = "center"
+                m.rowsGroup.appendChild(tag)
+                off = 72
+            else if mk <> "" and w > 40 then
+                m.rowsGroup.appendChild(mkRect(x + 12, y + Int((h - 14) / 2), 14, 14, thm("0xE03131FF")))
+                off = 22
+            end if
             c.lbl = invalid
-            if w > 60 then
+            if w - off > 60 then
                 txt = c.title
                 if c.start < ws then txt = "< " + txt
-                c.lbl = mkLabel(x + 12, y, w - 20, h, txt, 34, true, c.txtColor)
+                c.lbl = mkLabel(x + 12 + off, y, w - 20 - off, h, txt, 34, true, c.txtColor)
                 m.rowsGroup.appendChild(c.lbl)
             end if
         end for
@@ -538,6 +573,12 @@ sub updateInfo(c as Object)
         m.subLbl.text = plainText(subLine(p))
         meta = fmtDay(p.start) + "  " + fmtClock(p.start) + dashSep() + fmtClock(p.stop) + dotSep() + chText
         if p.cat <> "" then meta = meta + dotSep() + p.cat
+        mk = recMark(ch.numStr, p)
+        if mk = "recording" then
+            meta = meta + dotSep() + "Recording now"
+        else if mk = "scheduled" then
+            meta = meta + dotSep() + "Set to record"
+        end if
         m.metaLbl.text = plainText(meta)
         m.descLbl.text = plainText(p.desc)
         if anyStr(p.desc) = "" then wantDesc(m.view[m.row], ch, p)
