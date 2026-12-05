@@ -32,6 +32,8 @@ sub mvInit()
     m.mvTiled = -1          ' this TunerBox makes the tiled stream: -1 not asked yet, 0 no, 1 yes
     m.mvAdd = 0             ' picking a channel to add (from the Guide, Sports or Search) since then (epoch secs)
     m.mvSeq = 0             ' the latest plan asked for (older answers are ignored)
+    m.mvStreamSeq = 0       ' status answers belong to the stream that asked for them
+    m.mvRecoverAfter = 0
     m.mvPick = invalid      ' the "Pick the channel to add" list: { layout, slot, opts }
     m.mvSwapOpts = invalid  ' the "Can't add" dialog's swaps: { slot, ch }
     m.mvVodAdd = 0          ' picking an On Demand title for a new picture since then (epoch secs)
@@ -170,7 +172,7 @@ end function
 ' a picture: { slot, num ("" for an event feed), key ("" for a channel), alt, name, vod (an On Demand id, else ""),
 ' at (where the title started), dur, cu (a catch-up show: its place isn't kept) }
 function mvNewTile(slot as Integer, num as String, key as String, alt as Integer, name as String) as Object
-    return { slot: slot, num: num, key: key, alt: alt, name: name, vod: "", at: 0.0, dur: 0, cu: false }
+    return { slot: slot, num: num, key: key, alt: alt, name: name, vod: "", at: 0.0, dur: 0, cu: false, signalRetries: 0, signalWarned: false }
 end function
 
 function mvTile(slot as Integer) as Dynamic
@@ -474,6 +476,9 @@ end function
 ' (re)start the tiled stream for the pictures as they are now
 sub mvStartStream()
     if m.mv = invalid then return
+    m.mvStreamSeq = m.mvStreamSeq + 1
+    ' Let the server reopen inputs and the Roku buffer before retrying a failed picture again.
+    m.mvRecoverAfter = nowEpoch() + 15
     ' on live TV (a change you made): the menu closes and the picture fills the screen. A retry while the
     ' Guide, Sports or Search is up only restarts the picture, leaving that screen and its focus alone.
     onTv = (m.mode = "live")
@@ -547,18 +552,40 @@ sub onMvPoll()
         m.mvPoll.control = "stop"
         return
     end if
-    mvApi("mvstatus", "/api/mv/status?client=" + urlEncode(vodClientId()), invalid, {})
+    mvApi("mvstatus", "/api/mv/status?client=" + urlEncode(vodClientId()), invalid, { streamSeq: m.mvStreamSeq, polledAt: nowEpoch() })
 end sub
 
 ' each picture's trouble from TunerBox ("No Signal", "All connections in use"), shown on it
 sub mvStatusDone(r as Object)
     if m.mv = invalid or r.ok <> true or Type(r.data) <> "roAssociativeArray" then return
+    if r.ctx = invalid then return
+    if r.ctx.streamSeq <> m.mvStreamSeq then return
     why = {}
+    recover = false
+    canRecover = (m.video.state = "playing" and r.ctx.polledAt <> invalid)
+    if canRecover then canRecover = (r.ctx.polledAt >= m.mvRecoverAfter)
     if Type(r.data.tiles) = "roArray" then
         for each t in r.data.tiles
-            if t.ok <> true and anyStr(t.why) <> "" then why[anyStr(t.slot)] = anyStr(t.why)
-            ' an On Demand picture: how far in it is (kept for saving its place, and for full screen)
             pt = mvTile(Int(numv(t.slot)))
+            if pt <> invalid then
+                if t.ok <> true and anyStr(t.why) <> "" then why[anyStr(t.slot)] = anyStr(t.why)
+                if canRecover and pt.vod = "" then
+                    if t.ok = true then
+                        pt.signalRetries = 0
+                        pt.signalWarned = false
+                    else if anyStr(t.why) = "No Signal" then
+                        if pt.signalRetries < 3 then
+                            pt.signalRetries = pt.signalRetries + 1
+                            recover = true
+                            print "[TunerBox] multiview picture " + pt.slot.ToStr() + ": No Signal, retry " + pt.signalRetries.ToStr()
+                        else if not pt.signalWarned then
+                            pt.signalWarned = true
+                            showToast(pt.name + ": No Signal after 3 retries. Swap pictures or choose another channel.")
+                        end if
+                    end if
+                end if
+            end if
+            ' an On Demand picture: how far in it is (kept for saving its place, and for full screen)
             if pt <> invalid and pt.vod <> "" and t.pos <> invalid then
                 pt.pos = numv(t.pos)
                 if numv(t.duration) > 0 then pt.dur = Int(numv(t.duration))
@@ -573,6 +600,10 @@ sub mvStatusDone(r as Object)
         end for
     end if
     mvRender()
+    if recover then
+        mvStartStream()
+        mvHint("Reconnecting picture: No Signal")
+    end if
 end sub
 
 ' how far into its title an On Demand picture is (what TunerBox last said, else where it started)

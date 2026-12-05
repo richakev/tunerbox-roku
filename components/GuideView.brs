@@ -48,6 +48,8 @@ sub init()
     m.holdTimer.observeField("fire", "onHoldTimer")
     m.descTimer = m.top.findNode("descTimer")
     m.descTimer.observeField("fire", "onDescTimer")
+    m.airTimer = m.top.findNode("airTimer")
+    m.airTimer.observeField("fire", "onAirTimer")
     m.artPic = m.top.findNode("artPic")
     m.artPic.observeField("loadStatus", "onArtStatus")
     m.artTimer = m.top.findNode("artTimer")
@@ -55,6 +57,7 @@ sub init()
     m.artWant = ""          ' the highlighted show's picture address ("" = none)
     m.artOk = {}            ' addresses that loaded (shown at once when the highlight comes back to them)
     m.descWant = invalid
+    m.airWant = invalid
     m.wholeNum = CreateObject("roRegex", "^\d+$", "")
     m.holdKey = ""
 
@@ -319,6 +322,8 @@ end sub
 
 sub closeGuide()
     m.previewTimer.control = "stop"
+    m.airTimer.control = "stop"
+    m.airWant = invalid
     m.artTimer.control = "stop"
     m.artWant = ""
     showArt(false)
@@ -511,7 +516,13 @@ sub applyFocus()
     m.top.focusedChannel = m.view[m.row]
     styleCell(pick, not m.pick)
     styleChannel(r, not m.pick)
-    if m.pick then pickerInfo() else updateInfo(pick)
+    if m.pick then
+        m.airTimer.control = "stop"
+        m.airWant = invalid
+        pickerInfo()
+    else
+        updateInfo(pick)
+    end if
 
 end sub
 
@@ -617,13 +628,52 @@ sub onDescReply()
     end if
 end sub
 
+' ------------------------------------------------------------ original air date, asked for when shown
+' after the highlight rests on it (the server may have to ask Gracenote, a second or so)
+sub wantAired(idx as Integer, ch as Object, p as Object)
+    m.airTimer.control = "stop"
+    m.airWant = invalid
+    if anyStr(p.aired) <> "" or truthy(p.airPending) then return
+    if anyStr(m.top.artBase) = "" or not m.wholeNum.IsMatch(ch.numStr) then return
+    m.airWant = { idx: idx, num: ch.numStr, prog: p }
+    m.airTimer.control = "start"
+end sub
+
+sub onAirTimer()
+    w = m.airWant
+    m.airWant = invalid
+    if w = invalid then return
+    w.prog.airPending = true
+    m.top.airRequest = { idx: w.idx, num: w.num, start: w.prog.start }
+end sub
+
+sub onAirReply()
+    r = m.top.airReply
+    if r = invalid or r.idx = invalid or r.idx < 0 or r.idx >= m.chs.Count() then return
+    ch = m.chs[r.idx]
+    if ch.programs = invalid then return
+    st = epochOf(r.start)
+    for each p in ch.programs
+        if p.start = st then
+            p.airPending = false
+            if anyStr(r.aired) <> "" then p.aired = anyStr(r.aired)
+        end if
+    end for
+    ' An unknown date can become available after the server's background fill. Try again on a later focus.
+    if anyStr(r.aired) = "" then return
+    ' still on that show: add the date to its line now
+    if m.top.visible and not m.pick and m.fCell <> invalid and m.fCell.prog <> invalid and m.row >= 0 and m.row < m.view.Count() then
+        if m.view[m.row] = r.idx and m.fCell.prog.start = st then updateInfo(m.fCell)
+    end if
+end sub
+
 sub updateInfo(c as Object)
     ch = m.chs[m.view[m.row]]
     chText = ch.numStr + " " + ch.name
     if c.prog <> invalid then
         p = c.prog
         setTitle(Left(p.title, 60), p.rating <> "")
-        m.subLbl.text = plainText(subLine(p))
+        m.subLbl.text = plainText(subLineAired(p))
         meta = fmtDay(p.start) + "  " + fmtClock(p.start) + dashSep() + fmtClock(p.stop) + dotSep() + chText
         if p.cat <> "" then meta = meta + dotSep() + p.cat
         mk = recMark(ch.numStr, p)
@@ -635,6 +685,7 @@ sub updateInfo(c as Object)
         m.metaLbl.text = plainText(meta)
         m.descLbl.text = plainText(p.desc)
         if anyStr(p.desc) = "" then wantDesc(m.view[m.row], ch, p)
+        wantAired(m.view[m.row], ch, p)
         wantArt(ch, p)
         if p.rating <> "" then
             showBadge(p.rating)
@@ -642,6 +693,8 @@ sub updateInfo(c as Object)
             m.badge.visible = false
         end if
     else
+        m.airTimer.control = "stop"
+        m.airWant = invalid
         setTitle(ch.name, false)
         m.subLbl.text = ""
         m.metaLbl.text = plainText(chText)

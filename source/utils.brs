@@ -152,6 +152,30 @@ function subLine(p as Object) as String
     return s
 end function
 
+' "First aired Oct 22, 2026" for a show's original air date ("YYYY-MM-DD", from TunerBox's /api/airdate).
+' "" when it isn't a date, or is the day this airing is on (a premiere: NEW already says so). The date is a
+' calendar day, so it isn't moved to local time; the airing's start is.
+function airedText(aired as String, startAt as Integer) as String
+    if Len(aired) <> 10 or Mid(aired, 5, 1) <> "-" or Mid(aired, 8, 1) <> "-" then return ""
+    y = Val(Left(aired, 4), 10)
+    mo = Val(Mid(aired, 6, 2), 10)
+    d = Val(Mid(aired, 9, 2), 10)
+    if y < 1900 or mo < 1 or mo > 12 or d < 1 or d > 31 then return ""
+    dt = localDT(startAt)
+    if dt.GetYear() = y and dt.GetMonth() = mo and dt.GetDayOfMonth() = d then return ""
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return "First aired " + months[mo - 1] + " " + d.ToStr() + ", " + y.ToStr()
+end function
+
+' Put the date first so a long episode subtitle cannot push it off the guide's single-line label.
+function subLineAired(p as Object) as String
+    s = subLine(p)
+    at = airedText(anyStr(p.aired), epochOf(p.start))
+    if at = "" then return s
+    if s = "" then return at
+    return at + dotSep() + s
+end function
+
 ' category -> cell colour (blue / teal / purple / brown / green scheme)
 function catColor(cat as String) as String
     c = LCase(cat)

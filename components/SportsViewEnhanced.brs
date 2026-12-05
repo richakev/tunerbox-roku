@@ -104,6 +104,9 @@ sub buildNodes()
     h.tagBg = mkRect(x + 34, y + 18, 110, 34, thm("0xE0243CFF"))
     h.tag = mkLabel(x + 34, y + 18, 110, 34, "", 22, true, thm("0xFFFFFFFF"))
     h.tag.horizAlign = "center"
+    h.newBg = mkRect(x + 154, y + 18, 76, 34, thm("0x2B9348FF"))
+    h.newTag = mkLabel(x + 154, y + 18, 76, 34, "NEW", 22, true, thm("0xFFFFFFFF"))
+    h.newTag.horizAlign = "center"
     h.head = mkLabel(x + 160, y + 18, m.ROW_W - 200, 34, "", 26, false, thm("0xCFE0FFFF"))
     h.big = mkLabel(x + 34, y + 58, m.ROW_W - 70, 62, "", 48, true, thm("0xFFFFFFFF"))
     h.where = mkLabel(x + 34, y + 124, m.ROW_W - 330, 36, "", 27, false, thm("0xCFE0FFFF"))
@@ -111,7 +114,7 @@ sub buildNodes()
     h.ok.horizAlign = "right"
     h.progBg = mkRect(x + 34, y + m.HERO_H - 26, m.ROW_W - 70, 8, thm("0xFFFFFF22"))
     h.prog = mkRect(x + 34, y + m.HERO_H - 26, 10, 8, thm("0x2ED47AFF"))
-    for each k in ["ring", "bg", "stripe", "tagBg", "tag", "head", "big", "where", "ok", "progBg", "prog"]
+    for each k in ["ring", "bg", "stripe", "tagBg", "tag", "newBg", "newTag", "head", "big", "where", "ok", "progBg", "prog"]
         h[k].visible = false
         m.heroGroup.appendChild(h[k])
     end for
@@ -130,12 +133,15 @@ sub buildNodes()
         row.badgeBg = mkRect(m.ROW_X + 14, 0, 104, rh - 28, thm("0x3B5B96FF"))
         row.badge = mkLabel(m.ROW_X + 14, 0, 104, rh - 28, "", 22, true, thm("0xFFFFFFFF"))
         row.badge.horizAlign = "center"
+        row.newBg = mkRect(m.ROW_X + 14, 0, 76, rh - 28, thm("0x2B9348FF"))
+        row.newTag = mkLabel(m.ROW_X + 14, 0, 76, rh - 28, "NEW", 22, true, thm("0xFFFFFFFF"))
+        row.newTag.horizAlign = "center"
         row.title = mkLabel(m.ROW_X + 14, 0, 0, rh, "", 31, true, thm("0xFFFFFFFF"))
         row.subt = mkLabel(m.ROW_X + 14, 0, 100, rh, "", 25, false, thm("0xA9BEE8FF"))
         row.right = mkLabel(m.ROW_X + m.ROW_W - 560, 0, 544, rh, "", 25, false, thm("0xCFE0FFFF"))
         row.right.horizAlign = "right"
         row.prog = mkRect(m.ROW_X, 0, 10, 4, thm("0x2ED47A99"))
-        for each k in ["bg", "badgeBg", "badge", "title", "subt", "right", "prog"]
+        for each k in ["bg", "badgeBg", "badge", "newBg", "newTag", "title", "subt", "right", "prog"]
             row[k].visible = false
             m.rowsGroup.appendChild(row[k])
         end for
@@ -451,6 +457,14 @@ function hiddenRow(x as Object) as Boolean
     return k = "replay" or k = "show"
 end function
 
+' NEW on one that hasn't started, as TunerBox's web guide tags it: a game or live sport, or a first run
+' (the guide's "new") that isn't a re-air or a show. Servers without is_new or kind just show no NEW.
+function upNew(x as Object) as Boolean
+    k = kindOf(x)
+    if intv(x.is_live) <> 0 or k = "game" or k = "live" then return true
+    return intv(x.is_new) <> 0 and k <> "replay" and k <> "show"
+end function
+
 function liveRow(x as Object) as Boolean
     if x.rkLive <> invalid then return x.rkLive
     x.rkLive = liveOfRow(x)
@@ -568,6 +582,7 @@ function rowItem(x as Object) as Object
     if isGame(x) and x.chans.Count() = 0 then bk = "off"
     it = mkItem(bk, bt, tx.title, tx.subt, whereText(x, true), actOf(x))
     it.pct = pctOf(x)
+    it.isNew = st > now and upNew(x)
     return it
 end function
 
@@ -1061,7 +1076,7 @@ sub drawHero()
     h = m.heroN
     x = m.hero
     if x = invalid then
-        for each k in ["ring", "bg", "stripe", "tagBg", "tag", "head", "big", "where", "ok", "progBg", "prog"]
+        for each k in ["ring", "bg", "stripe", "tagBg", "tag", "newBg", "newTag", "head", "big", "where", "ok", "progBg", "prog"]
             h[k].visible = false
         end for
         return
@@ -1092,6 +1107,17 @@ sub drawHero()
     h.tagBg.color = tagCol
     h.tag.color = tagTc
     h.tag.text = tagTxt
+    ' NEW after the tag on one that hasn't started (upNew), and the small line moves over for it
+    isNew = not live and upNew(x)
+    h.newBg.visible = isNew
+    h.newTag.visible = isNew
+    if isNew then
+        h.head.translation = [m.ROW_X + 246, m.HERO_Y + 18]
+        h.head.width = m.ROW_W - 286
+    else
+        h.head.translation = [m.ROW_X + 160, m.HERO_Y + 18]
+        h.head.width = m.ROW_W - 200
+    end if
     ' the big line: the matchup and score for a game, else the show; the small line over it says what it is
     stripe = thm("0x3B5B96FF")
     if isGame(x) then
@@ -1179,7 +1205,7 @@ end sub
 
 sub hideRow(r as Integer)
     row = m.rows[r]
-    for each k in ["bg", "badgeBg", "badge", "title", "subt", "right", "prog"]
+    for each k in ["bg", "badgeBg", "badge", "newBg", "newTag", "title", "subt", "right", "prog"]
         row[k].visible = false
     end for
 end sub
@@ -1238,6 +1264,17 @@ sub paintRow(r as Integer, it as Object, selected as Boolean)
     else
         row.badgeBg.visible = false
         row.badge.visible = false
+    end if
+    ' NEW after the time on one that hasn't started (rowItem)
+    if isTrue(it.isNew) then
+        row.newBg.translation = [tx, y + 14]
+        row.newTag.translation = [tx, y + 14]
+        row.newBg.visible = true
+        row.newTag.visible = true
+        tx = tx + 76 + 16
+    else
+        row.newBg.visible = false
+        row.newTag.visible = false
     end if
 
     rightX = x0 + m.ROW_W - 560

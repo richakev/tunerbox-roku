@@ -191,6 +191,7 @@ sub init()
     m.guide.observeField("optionsRequest", "onGuideOptions")
     m.guide.observeField("pastRequest", "onGuidePast")
     m.guide.observeField("descRequest", "onGuideDesc")
+    m.guide.observeField("airRequest", "onGuideAir")
     m.guide.observeField("menuRequest", "onGuideMenu")
     m.guide.observeField("exitRequest", "onGuideExit")
     m.guide.observeField("notice", "onGuideNotice")
@@ -4102,6 +4103,23 @@ sub gotGuideDesc(r as Object)
     if descs.Count() > 0 then m.guide.descReply = { idx: r.ctx.idx, descs: descs }
 end sub
 
+' when the guide's focused show first aired: GET /api/airdate/<number>/<start> -> { "aired": "YYYY-MM-DD" or "" }.
+' Older TunerBox versions do not have this endpoint.
+sub onGuideAir()
+    q = m.guide.airRequest
+    if q = invalid or q.num = invalid then return
+    homeApi("gair", "/api/airdate/" + q.num + "/" + epochOf(q.start).ToStr(), "", invalid, { idx: q.idx, num: q.num, start: q.start })
+end sub
+
+sub gotGuideAir(r as Object)
+    if not r.ok or Type(r.data) <> "roAssociativeArray" or r.data.aired = invalid then
+        print "[TunerBox] guide air date request failed for channel " + anyStr(r.ctx.num)
+        m.guide.airReply = { idx: r.ctx.idx, start: r.ctx.start, aired: "" }
+        return
+    end if
+    m.guide.airReply = { idx: r.ctx.idx, start: r.ctx.start, aired: anyStr(r.data.aired) }
+end sub
+
 ' GET /api/guide: { "<number>": [{ start, stop, title, subtitle, descr, category, episode, rating }] }
 sub gotPastGuide(r as Object)
     if not r.ok or Type(r.data) <> "roAssociativeArray" or r.data.detail <> invalid then
@@ -4600,6 +4618,8 @@ sub onHomeApi(event as Object)
         gotPastGuide(r)
     else if r.tag = "gdesc" then
         gotGuideDesc(r)
+    else if r.tag = "gair" then
+        gotGuideAir(r)
     end if
 end sub
 

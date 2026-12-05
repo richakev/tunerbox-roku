@@ -61,11 +61,14 @@ sub buildNodes()
         row.badgeBg = mkRect(tx, y + 14, 104, h - 28, thm("0x3B5B96FF"))
         row.badge = mkLabel(tx, y + 14, 104, h - 28, "", 24, true, thm("0xFFFFFFFF"))
         row.badge.horizAlign = "center"
+        row.newBg = mkRect(tx, y + 14, 80, h - 28, thm("0x2B9348FF"))
+        row.newTag = mkLabel(tx, y + 14, 80, h - 28, "NEW", 24, true, thm("0xFFFFFFFF"))
+        row.newTag.horizAlign = "center"
         row.title = mkLabel(tx, y, 0, h, "", 33, true, thm("0xFFFFFFFF"))
         row.subt = mkLabel(tx, y, 100, h, "", 27, false, thm("0xA9BEE8FF"))
         row.right = mkLabel(1160, y, 660, h, "", 27, false, thm("0xCFE0FFFF"))
         row.right.horizAlign = "right"
-        for each k in ["bg", "badgeBg", "badge", "title", "subt", "right"]
+        for each k in ["bg", "badgeBg", "badge", "newBg", "newTag", "title", "subt", "right"]
             row[k].visible = false
             m.rowsGroup.appendChild(row[k])
         end for
@@ -336,6 +339,15 @@ function gameItem(g as Object, nowTab as Boolean) as Object
     return mkItem(bk, bt, strv(g.title), sb, rt, { t: "game", g: g })
 end function
 
+' NEW on one that hasn't started, as TunerBox's web guide tags it: a game or live sport, or a first run
+' (the guide's "new") that isn't a re-air or a show. Servers without is_new or kind just show no NEW.
+function upNew(p as Object) as Boolean
+    if p.chans <> invalid or p.event <> invalid then return true
+    k = strv(p.kind)
+    if intv(p.is_live) <> 0 or k = "game" or k = "live" then return true
+    return intv(p.is_new) <> 0 and k <> "replay" and k <> "show"
+end function
+
 function gamesStatus() as String
     gs = m.games
     if gs = invalid then return "Checking live game schedules..."
@@ -378,15 +390,12 @@ function buildItems() as Object
     else if m.tab = 1 then
         for each p in m.upList
             if p.chans <> invalid then
-                items.Push(gameItem(p, false))
+                it = gameItem(p, false)
             else
-                sb = strv(p.subtitle)
-                if intv(p.is_live) <> 0 then
-                    if sb <> "" then sb = sb + "  "
-                    sb = sb + Chr(183) + " LIVE"
-                end if
-                items.Push(mkItem("norm", whenText(intv(p.start)), strv(p.title), sb, chLabel(p.ch), { t: "program", p: p }))
+                it = mkItem("norm", whenText(intv(p.start)), strv(p.title), strv(p.subtitle), chLabel(p.ch), { t: "program", p: p })
             end if
+            it.isNew = intv(p.start) > nowEpoch() and upNew(p)
+            items.Push(it)
         end for
         if items.Count() = 0 then items.Push(mkItem("none", "", "No upcoming sports in the TV guide.", "", "", { t: "none" }))
     else if m.tab = 2 then
@@ -557,6 +566,8 @@ sub hideRow(r as Integer)
     row.bg.visible = false
     row.badgeBg.visible = false
     row.badge.visible = false
+    row.newBg.visible = false
+    row.newTag.visible = false
     row.title.visible = false
     row.subt.visible = false
     row.right.visible = false
@@ -602,6 +613,17 @@ sub paintRow(r as Integer, it as Object, selected as Boolean)
     else
         row.badgeBg.visible = false
         row.badge.visible = false
+    end if
+    ' NEW after the time on one that hasn't started (the Upcoming tab)
+    if isTrue(it.isNew) then
+        row.newBg.translation = [tx, y + 14]
+        row.newTag.translation = [tx, y + 14]
+        row.newBg.visible = true
+        row.newTag.visible = true
+        tx = tx + 80 + 18
+    else
+        row.newBg.visible = false
+        row.newTag.visible = false
     end if
 
     rightX = 1160

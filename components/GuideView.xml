@@ -18,6 +18,11 @@
          that channel's shows to fetch them for; the scene answers on descReply { idx, descs: { "<start>": text } } -->
     <field id="descRequest" type="assocarray" alwaysNotify="true" />
     <field id="descReply" type="assocarray" alwaysNotify="true" onChange="onDescReply" />
+    <!-- when the focused show first aired (TunerBox's /api/airdate, richakev's fork): { idx, num, start } for the
+         scene to ask; it answers on airReply { idx, start, aired: "YYYY-MM-DD" or "" }. An older TunerBox has no
+         such endpoint, so the guide shows no date -->
+    <field id="airRequest" type="assocarray" alwaysNotify="true" />
+    <field id="airReply" type="assocarray" alwaysNotify="true" onChange="onAirReply" />
     <!-- the DVR's recordings to mark: { "<channel number>": [[start, stop, "recording" | "scheduled"]] } -->
     <field id="recMarks" type="assocarray" onChange="onRecMarks" />
     <!-- TunerBox's address, for the highlighted show's picture (/api/art/<channel>/<start>); "" = no pictures -->
@@ -75,6 +80,7 @@
     <Timer id="holdTimer" duration="0.4" repeat="true" />
     <!-- focus rested on a show without a description this long: fetch it (not one request per show scrolled past) -->
     <Timer id="descTimer" duration="0.35" repeat="false" />
+    <Timer id="airTimer" duration="0.4" repeat="false" />
     <!-- the highlight rested on a show this long: load its picture (not one per show scrolled past) -->
     <Timer id="artTimer" duration="0.4" repeat="false" />
   </children>

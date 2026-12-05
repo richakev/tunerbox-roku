@@ -36,6 +36,9 @@ TunerBox's `ideas/IMPROVEMENT-IDEAS.md` under "Roku app".
 4. First launch asks for the TunerBox IP (port 8642 assumed; `ip:port` or full URL also fine).
    Set it remotely: `curl -d '' "http://<roku-ip>:8060/launch/dev?host=192.168.1.50"`
 
+The guide shows "First aired" for reruns when the TunerBox server provides a date. This requires a
+server with `/api/airdate`; dates may be unavailable until its guide data or background lookup is ready.
+
 ## Remote controls
 Live: Up/Down channel; the button bar appears on every channel change (Left/Right move, OK selects);
 OK also opens it, FF opens the guide, Replay last channel,
@@ -112,6 +115,19 @@ for this Roku only and is sent as `buf=` on live channel and event streams.
 ## Known gaps
 - Not tested on hardware; the code passes the brighterscript linter only.
 - Streams use format `ts` unless the URL ends in .m3u8; MENU > Stream format overrides.
+
+## Multiview signal recovery
+When a live picture reports **No Signal** while the combined video is still playing, the Roku
+automatically restarts multiview to reopen that picture, keeping the layout, picture order, sound
+selection and any open guide or other panel. Healthy pictures keep their server-side tuners, though
+the combined video briefly buffers again. Retries wait at least 15 seconds between restarts and are
+limited to three per picture until its signal is confirmed healthy. If recovery fails, a message
+suggests swapping pictures or choosing another channel. Connection limits, pictures stopped from
+Setup, and On Demand endings are not automatically retried.
+
+Off-Roku regression check (using the same `brs` interpreter setup below):
+
+    node tests/run-multiview.js
 
 ## Home loading regression checks
 Install the off-Roku `brs` 0.45 interpreter outside this repository, set `NODE_PATH` to its
