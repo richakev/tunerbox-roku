@@ -14,13 +14,14 @@
     <field id="cuDays" type="assocarray" onChange="onCuDays" />
     <!-- the guide moved to a time before the listings it has (catch-up): the scene loads from there -->
     <field id="pastRequest" type="integer" alwaysNotify="true" />
-    <!-- the focused show has no description (guide.json?desc=0 leaves them out): { idx, num, start, stop } of
-         that channel's shows to fetch them for; the scene answers on descReply { idx, descs: { "<start>": text } } -->
+    <!-- the focused show's details aren't here yet (guide.json has no New/Live flags, and desc=0 leaves the
+         descriptions out): { idx, num, start, stop } of that channel's shows to fetch them for; the scene answers
+         on descReply { idx, start, stop, infos: { "<start>": { desc, isNew, isLive } } }, or failed: true -->
     <field id="descRequest" type="assocarray" alwaysNotify="true" />
     <field id="descReply" type="assocarray" alwaysNotify="true" onChange="onDescReply" />
     <!-- when the focused show first aired (TunerBox's /api/airdate, richakev's fork): { idx, num, start } for the
          scene to ask; it answers on airReply { idx, start, aired: "YYYY-MM-DD" or "" }. An older TunerBox has no
-         such endpoint, so the guide shows no date -->
+         such endpoint, so the guide goes by the New flag -->
     <field id="airRequest" type="assocarray" alwaysNotify="true" />
     <field id="airReply" type="assocarray" alwaysNotify="true" onChange="onAirReply" />
     <!-- the DVR's recordings to mark: { "<channel number>": [[start, stop, "recording" | "scheduled"]] } -->

@@ -28,8 +28,8 @@ for (const file of ["source/utils.brs", "tests/aired.brs"]) {
 }
 // Exercise the real request/reply handlers with lightweight SceneGraph stand-ins.
 for (const [file, names] of [
-    ["components/GuideView.brs", ["wantAired", "onAirTimer", "onAirReply"]],
-    ["components/MainScene.brs", ["gotGuideAir"]]
+    ["components/GuideView.brs", ["wantAired", "onAirTimer", "onAirReply", "wantDesc", "onDescTimer", "onDescReply"]],
+    ["components/MainScene.brs", ["gotGuideAir", "gotGuideDesc"]]
 ]) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     for (const name of names) {

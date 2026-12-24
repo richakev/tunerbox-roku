@@ -153,27 +153,49 @@ function subLine(p as Object) as String
 end function
 
 ' "First aired Oct 22, 2026" for a show's original air date ("YYYY-MM-DD", from TunerBox's /api/airdate).
-' "" when it isn't a date, or is the day this airing is on (a premiere: NEW already says so). The date is a
-' calendar day, so it isn't moved to local time; the airing's start is.
-function airedText(aired as String, startAt as Integer) as String
+' "" when it isn't a date, or (hideSameDay) is the day this airing is on: a premiere, which "New" already says.
+' The date is a calendar day, so it isn't moved to local time; the airing's start is.
+function airedText(aired as String, startAt as Integer, hideSameDay = true as Boolean) as String
     if Len(aired) <> 10 or Mid(aired, 5, 1) <> "-" or Mid(aired, 8, 1) <> "-" then return ""
     y = Val(Left(aired, 4), 10)
     mo = Val(Mid(aired, 6, 2), 10)
     d = Val(Mid(aired, 9, 2), 10)
     if y < 1900 or mo < 1 or mo > 12 or d < 1 or d > 31 then return ""
     dt = localDT(startAt)
-    if dt.GetYear() = y and dt.GetMonth() = mo and dt.GetDayOfMonth() = d then return ""
+    if hideSameDay and dt.GetYear() = y and dt.GetMonth() = mo and dt.GetDayOfMonth() = d then return ""
     months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     return "First aired " + months[mo - 1] + " " + d.ToStr() + ", " + y.ToStr()
 end function
 
-' Put the date first so a long episode subtitle cannot push it off the guide's single-line label.
-function subLineAired(p as Object) as String
+' The guide's line under the title: whether the show is live, new or a repeat and when it first aired, then the
+' episode. Those come first so a long episode subtitle cannot push them off the single-line label.
+' chFlags: this channel's listings are known to flag new shows, so an episode without the flag is a repeat.
+function subLineAired(p as Object, chFlags = false as Boolean) as String
+    parts = []
+    if truthy(p.isLive) then parts.Push("Live")
+    if truthy(p.isNew) then parts.Push("New")
+    ' a date that is today's is left out only for a new show (or until its flags are here): a second showing
+    ' later the same day still says when it first aired
+    at = airedText(anyStr(p.aired), epochOf(p.start), truthy(p.isNew) or not truthy(p.infoDone))
+    if at <> "" then parts.Push(at)
+    ' no flag and no date, and both have been asked for: say what is known
+    if parts.Count() = 0 and truthy(p.infoDone) and truthy(p.airDone) and anyStr(p.aired) = "" and isEpisode(p) then
+        if chFlags then parts.Push("Previously aired") else parts.Push("Original air date not listed")
+    end if
     s = subLine(p)
-    at = airedText(anyStr(p.aired), epochOf(p.start))
-    if at = "" then return s
-    if s = "" then return at
-    return at + dotSep() + s
+    if s <> "" then parts.Push(s)
+    return parts.Join(dotSep())
+end function
+
+' an episode of a series (not a film, a game or a news bulletin, which have no original air date to miss)
+function isEpisode(p as Object) as Boolean
+    if anyStr(p.ep) <> "" then return true
+    if anyStr(p.subtitle) = "" then return false
+    c = LCase(anyStr(p.cat))
+    for each w in ["movie", "film", "sport", "news"]
+        if Instr(1, c, w) > 0 then return false
+    end for
+    return true
 end function
 
 ' category -> cell colour (blue / teal / purple / brown / green scheme)

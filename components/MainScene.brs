@@ -3768,6 +3768,13 @@ end sub
 ' the lines on screen at the title's position (several when they overlap)
 sub subsTick()
     v = m.vod
+    ' no subtitles any more (the title ended or another one started without them): stop asking 4 times a second.
+    ' gotSubs() starts it again when subtitles load.
+    if v = invalid or v.cues = invalid then
+        m.subsTimer.control = "stop"
+        subsShow("")
+        return
+    end if
     txt = ""
     if v <> invalid and v.cues <> invalid and m.mode = "vod" and v.target < 0 and not v.parked and not v.done then
         c = v.cues
@@ -4082,25 +4089,29 @@ sub onGuidePast()
     homeApi("cuguide", "/api/guide?start=" + fromAt.ToStr() + "&stop=" + stopAt.ToStr() + "&numbers=" + nums.Join(","), "", invalid, { fromAt: fromAt, stopAt: stopAt })
 end sub
 
-' the guide's focused show has no description (guide.json?desc=0): that channel's from /api/guide
+' the guide's focused show needs its details (guide.json has no New/Live flags, and desc=0 leaves descriptions
+' out): that channel's from /api/guide, which every TunerBox has
 sub onGuideDesc()
     q = m.guide.descRequest
     if q = invalid or q.num = invalid then return
-    homeApi("gdesc", "/api/guide?start=" + epochOf(q.start).ToStr() + "&stop=" + epochOf(q.stop).ToStr() + "&numbers=" + q.num, "", invalid, { idx: q.idx, num: q.num })
+    homeApi("gdesc", "/api/guide?start=" + epochOf(q.start).ToStr() + "&stop=" + epochOf(q.stop).ToStr() + "&numbers=" + q.num, "", invalid, { idx: q.idx, num: q.num, start: q.start, stop: q.stop })
 end sub
 
 sub gotGuideDesc(r as Object)
-    if not r.ok or Type(r.data) <> "roAssociativeArray" then return
-    list = r.data[r.ctx.num]
-    if Type(list) <> "roArray" then return
-    descs = {}
+    list = invalid
+    if r.ok and Type(r.data) = "roAssociativeArray" then list = r.data[r.ctx.num]
+    if Type(list) <> "roArray" then
+        print "[TunerBox] guide details request failed for channel " + anyStr(r.ctx.num)
+        m.guide.descReply = { idx: r.ctx.idx, start: r.ctx.start, stop: r.ctx.stop, failed: true }
+        return
+    end if
+    infos = {}
     for each p in list
         if Type(p) = "roAssociativeArray" and p.start <> invalid then
-            d = anyStr(p.descr)
-            if d <> "" then descs[epochOf(p.start).ToStr()] = d
+            infos[epochOf(p.start).ToStr()] = { desc: anyStr(p.descr), isNew: epochOf(p.is_new) <> 0, isLive: epochOf(p.is_live) <> 0 }
         end if
     end for
-    if descs.Count() > 0 then m.guide.descReply = { idx: r.ctx.idx, descs: descs }
+    m.guide.descReply = { idx: r.ctx.idx, start: r.ctx.start, stop: r.ctx.stop, infos: infos }
 end sub
 
 ' when the guide's focused show first aired: GET /api/airdate/<number>/<start> -> { "aired": "YYYY-MM-DD" or "" }.

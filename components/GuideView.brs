@@ -95,7 +95,104 @@ sub init()
     m.hdrBar = m.top.findNode("hdrBar")
     m.pillsGroup = m.top.findNode("pillsGroup")
     m.safe = [0, 0, 0, 0]
+    guideNodesInit()
     layout()
+end sub
+
+' The grid's nodes are made once and kept: redraw() moves, recolours and retexts them and hides the spares.
+' Making them all again on each scroll (100+ nodes a step) is what made held Up/Down stutter on slower Rokus.
+' Each kind sits in its own layer, so what's drawn on top stays on top however many get added later.
+sub guideNodesInit()
+    g = m.rowsGroup
+    g.removeChildrenIndex(g.getChildCount(), 0)
+    hdr = g.createChild("Group")
+    m.chanLayer = g.createChild("Group")
+    m.cellLayer = g.createChild("Group")
+    m.markLayer = g.createChild("Group")
+    m.textLayer = g.createChild("Group")
+    m.hdrTicks = []
+    for k = 0 to 3
+        tick = { rect: mkRect(0, 0, 2, 0, "0x5A87D8FF"), lbl: mkLabel(0, 0, 300, m.HDR_H, "", 31, true, "0xFFFFFFFF") }
+        hdr.appendChild(tick.rect)
+        hdr.appendChild(tick.lbl)
+        m.hdrTicks.Push(tick)
+    end for
+    m.rowPool = []          ' one per row shown: { grp, rect, star, num, logo, chName }
+    m.cellRects = []        ' a show's box
+    m.cellLbls = []         ' a show's title
+    m.markRects = []        ' REC tag boxes and set-to-record dots
+    m.markLbls = []         ' the "REC" text
+    m.poolUsed = { cellRects: 0, cellLbls: 0, markRects: 0, markLbls: 0 }
+    m.nowBar = mkRect(0, 0, 3, 0, "0xFF3B3BFF")
+    m.nowBar.visible = false
+    g.appendChild(m.nowBar)
+end sub
+
+' row r's channel nodes (made the first time a row that far down is shown)
+function guideRow(r as Integer) as Object
+    while m.rowPool.Count() <= r
+        n = {}
+        n.grp = m.chanLayer.createChild("Group")
+        n.rect = mkRect(0, 0, m.CH_W, 0, "0x12408FFF")
+        n.star = CreateObject("roSGNode", "Poster")
+        n.star.width = 30
+        n.star.height = 30
+        n.num = mkLabel(48, 0, 88, 0, "", 36, true, "0xFFFFFFFF")
+        n.logo = CreateObject("roSGNode", "Poster")
+        n.logo.loadDisplayMode = "scaleToFit"
+        n.logo.width = 84
+        n.chName = mkLabel(230, 0, 164, 0, "", 29, true, "0xFFFFFFFF")
+        n.grp.appendChild(n.rect)
+        n.grp.appendChild(n.star)
+        n.grp.appendChild(n.num)
+        n.grp.appendChild(n.logo)
+        n.grp.appendChild(n.chName)
+        m.rowPool.Push(n)
+    end while
+    return m.rowPool[r]
+end function
+
+' the next spare node of a pool (made when the pool runs out), shown
+function poolTake(kind as String, layer as Object) as Object
+    pool = m[kind]
+    i = m.poolUsed[kind]
+    m.poolUsed[kind] = i + 1
+    if i < pool.Count() then
+        nd = pool[i]
+    else
+        if kind = "cellLbls" then
+            nd = mkLabel(0, 0, 0, 0, "", 34, true, "0xFFFFFFFF")
+        else if kind = "markLbls" then
+            nd = mkLabel(0, 0, 66, 32, "REC", 22, true, "0xFFFFFFFF")
+            nd.horizAlign = "center"
+        else
+            nd = mkRect(0, 0, 0, 0, "0x000000FF")
+        end if
+        layer.appendChild(nd)
+        pool.Push(nd)
+    end if
+    nd.visible = true
+    return nd
+end function
+
+' hides what this redraw didn't use (only those the last one showed: the rest are hidden already)
+sub poolHideRest(kind as String, prevUsed as Integer)
+    pool = m[kind]
+    for i = m.poolUsed[kind] to prevUsed - 1
+        pool[i].visible = false
+    end for
+end sub
+
+sub placeRect(nd as Object, x, y, w, h, color as String)
+    nd.translation = [x, y]
+    nd.width = w
+    nd.height = h
+    nd.color = color
+end sub
+
+sub setText(lbl as Object, txt as String)
+    t = plainText(txt)
+    if lbl.text <> t then lbl.text = t
 end sub
 
 sub onSafe()
@@ -343,11 +440,14 @@ end sub
 
 ' ------------------------------------------------------------ drawing
 sub redraw()
-    m.rowsGroup.removeChildrenIndex(m.rowsGroup.getChildCount(), 0)
     m.fCell = invalid
-    m.nowLine = invalid
     m.chanNodes = []
     m.rowCells = []
+    prev = {}
+    prev.Append(m.poolUsed)
+    for each kind in m.poolUsed.Keys()
+        m.poolUsed[kind] = 0
+    end for
 
     ws = m.winStart
     we = ws + m.WIN
@@ -355,44 +455,48 @@ sub redraw()
 
     for k = 0 to 3
         cx = m.TIME_X + Int(k * 30 * m.PPM)
-        m.rowsGroup.appendChild(mkRect(cx, m.HDR_Y + 8, 2, m.HDR_H - 16, thm("0x5A87D8FF")))
-        m.rowsGroup.appendChild(mkLabel(cx + 12, m.HDR_Y, 300, m.HDR_H, fmtClock(ws + k * 1800), 31, true, thm("0xFFFFFFFF")))
+        tick = m.hdrTicks[k]
+        placeRect(tick.rect, cx, m.HDR_Y + 8, 2, m.HDR_H - 16, thm("0x5A87D8FF"))
+        tick.lbl.translation = [cx + 12, m.HDR_Y]
+        tick.lbl.color = thm("0xFFFFFFFF")
+        setText(tick.lbl, fmtClock(ws + k * 1800))
     end for
 
     count = m.view.Count()
     shown = 0
+    h = m.ROW_H - 3
     for r = 0 to m.NROWS - 1
         vi = m.rowTop + r
         if vi >= count then exit for
         shown = shown + 1
         ch = m.chs[m.view[vi]]
         y = m.ROWS_Y + r * m.ROW_H
-        h = m.ROW_H - 3
 
-        crect = mkRect(m.CH_X, y, m.CH_W, h, thm("0x12408FFF"))
-        star = CreateObject("roSGNode", "Poster")
-        star.translation = [m.CH_X + 10, y + Int((h - 30) / 2)]
-        star.width = 30
-        star.height = 30
-        if m.favSet[ch.numStr] <> invalid then
-            star.uri = "pkg:/images/star_on.png"
-        else
-            star.uri = "pkg:/images/star_off.png"
+        ' the channel column: the row's own group sits at the row, its nodes inside it
+        n = guideRow(r)
+        n.grp.translation = [m.CH_X, y]
+        n.grp.visible = true
+        n.rect.height = h
+        n.rect.color = thm("0x12408FFF")
+        n.star.translation = [10, Int((h - 30) / 2)]
+        if m.favSet[ch.numStr] <> invalid then starUri = "pkg:/images/star_on.png" else starUri = "pkg:/images/star_off.png"
+        if n.star.uri <> starUri then n.star.uri = starUri
+        n.num.height = h
+        n.num.color = thm("0xFFFFFFFF")
+        setText(n.num, ch.numStr)
+        n.logo.translation = [138, 10]
+        if n.logo.height <> h - 20 then
+            n.logo.height = h - 20
+            ' decoded at the size shown, not the logo's own (often several times bigger)
+            n.logo.loadWidth = 84
+            n.logo.loadHeight = h - 20
         end if
-        cnum = mkLabel(m.CH_X + 48, y, 88, h, ch.numStr, 36, true, thm("0xFFFFFFFF"))
-        logo = CreateObject("roSGNode", "Poster")
-        logo.translation = [m.CH_X + 138, y + 10]
-        logo.width = 84
-        logo.height = h - 20
-        logo.loadDisplayMode = "scaleToFit"
-        logo.uri = ch.logo
-        cname = mkLabel(m.CH_X + 230, y, 164, h, ch.name, 29, true, thm("0xFFFFFFFF"))
-        m.rowsGroup.appendChild(crect)
-        m.rowsGroup.appendChild(star)
-        m.rowsGroup.appendChild(cnum)
-        m.rowsGroup.appendChild(logo)
-        m.rowsGroup.appendChild(cname)
-        m.chanNodes.Push({ rect: crect, num: cnum })
+        logoUri = anyStr(ch.logo)
+        if n.logo.uri <> logoUri then n.logo.uri = logoUri
+        n.chName.height = h
+        n.chName.color = thm("0xFFFFFFFF")
+        setText(n.chName, anyStr(ch.name))
+        m.chanNodes.Push({ rect: n.rect, num: n.num })
 
         cells = buildRowCells(ch, ws, we)
         for each c in cells
@@ -403,36 +507,49 @@ sub redraw()
             x = m.TIME_X + Int((l - ws) / 60.0 * m.PPM) + 1
             w = Int((rr - l) / 60.0 * m.PPM) - 3
             if w < 4 then w = 4
-            c.rect = mkRect(x, y, w, h, c.base)
-            m.rowsGroup.appendChild(c.rect)
+            c.rect = poolTake("cellRects", m.cellLayer)
+            placeRect(c.rect, x, y, w, h, c.base)
             ' recording now: a red REC tag; set to record: a red dot (as the web guide)
             off = 0
             mk = ""
             if c.prog <> invalid then mk = recMark(ch.numStr, c.prog)
             if mk = "recording" and w > 110 then
-                m.rowsGroup.appendChild(mkRect(x + 10, y + Int((h - 32) / 2), 66, 32, thm("0xE03131FF")))
-                tag = mkLabel(x + 10, y + Int((h - 32) / 2), 66, 32, "REC", 22, true, thm("0xFFFFFFFF"))
-                tag.horizAlign = "center"
-                m.rowsGroup.appendChild(tag)
+                placeRect(poolTake("markRects", m.markLayer), x + 10, y + Int((h - 32) / 2), 66, 32, thm("0xE03131FF"))
+                tag = poolTake("markLbls", m.textLayer)
+                tag.translation = [x + 10, y + Int((h - 32) / 2)]
+                tag.color = thm("0xFFFFFFFF")
                 off = 72
             else if mk <> "" and w > 40 then
-                m.rowsGroup.appendChild(mkRect(x + 12, y + Int((h - 14) / 2), 14, 14, thm("0xE03131FF")))
+                placeRect(poolTake("markRects", m.markLayer), x + 12, y + Int((h - 14) / 2), 14, 14, thm("0xE03131FF"))
                 off = 22
             end if
             c.lbl = invalid
             if w - off > 60 then
                 txt = c.title
                 if c.start < ws then txt = "< " + txt
-                c.lbl = mkLabel(x + 12 + off, y, w - 20 - off, h, txt, 34, true, c.txtColor)
-                m.rowsGroup.appendChild(c.lbl)
+                c.lbl = poolTake("cellLbls", m.textLayer)
+                c.lbl.translation = [x + 12 + off, y]
+                c.lbl.width = w - 20 - off
+                c.lbl.height = h
+                c.lbl.color = c.txtColor
+                setText(c.lbl, txt)
             end if
         end for
         m.rowCells.Push(cells)
     end for
 
+    ' rows past the last channel, and nodes this redraw didn't need
+    for r = shown to m.rowPool.Count() - 1
+        m.rowPool[r].grp.visible = false
+    end for
+    for each kind in m.poolUsed.Keys()
+        poolHideRest(kind, prev[kind])
+    end for
+
     ' "now" marker
-    m.nowLine = mkRect(0, m.HDR_Y + m.HDR_H, 3, shown * m.ROW_H, thm("0xFF3B3BFF"))
-    m.rowsGroup.appendChild(m.nowLine)
+    m.nowLine = m.nowBar
+    m.nowLine.height = shown * m.ROW_H
+    m.nowLine.color = thm("0xFF3B3BFF")
     updateNowLine()
 
     applyFocus()
@@ -548,16 +665,17 @@ sub styleChannel(r as Integer, focused as Boolean)
     end if
 end sub
 
-' ------------------------------------------------------------ descriptions, fetched when shown
+' ------------------------------------------------------------ descriptions and New/Live flags, fetched when shown
 ' TunerBox's guide.json?desc=0 leaves descriptions out of the bulk download (most of its bytes); the one for
 ' the focused show comes from /api/guide (every TunerBox has it), with the next hours of that channel's, once
-' focus rests on it. An older TunerBox sends them all anyway: then this only runs for shows that have none.
+' focus rests on it. The New and Live flags, which guide.json never sends, come with it.
 sub wantDesc(idx as Integer, ch as Object, p as Object)
+    m.descTimer.control = "stop"
+    m.descWant = invalid
     if truthy(p.descTried) then return
     ' /api/guide takes whole channel numbers only (anything else would answer with every channel)
     if not m.wholeNum.IsMatch(ch.numStr) then return
     m.descWant = { idx: idx, num: ch.numStr, start: p.start }
-    m.descTimer.control = "stop"
     m.descTimer.control = "start"
 end sub
 
@@ -614,13 +732,26 @@ end sub
 
 sub onDescReply()
     r = m.top.descReply
-    if r = invalid or r.descs = invalid or r.idx = invalid then return
+    if r = invalid or r.idx = invalid then return
     if r.idx < 0 or r.idx >= m.chs.Count() then return
     ch = m.chs[r.idx]
     if ch.programs = invalid then return
+    if r.infos = invalid then
+        ' no answer: these shows are asked for again the next time one is highlighted
+        for each p in ch.programs
+            if p.stop > r.start and p.start < r.stop then p.descTried = false
+        end for
+        return
+    end if
     for each p in ch.programs
-        d = r.descs[p.start.ToStr()]
-        if d <> invalid then p.desc = d
+        d = r.infos[p.start.ToStr()]
+        if d <> invalid then
+            if d.desc <> "" then p.desc = d.desc
+            p.isNew = d.isNew
+            p.isLive = d.isLive
+            p.infoDone = true
+            if d.isNew then ch.flagsNew = true
+        end if
     end for
     ' the focused show is one of them: show its description now
     if m.top.visible and not m.pick and m.fCell <> invalid and m.row >= 0 and m.row < m.view.Count() then
@@ -656,14 +787,14 @@ sub onAirReply()
     for each p in ch.programs
         if p.start = st then
             p.airPending = false
+            p.airDone = true
             if anyStr(r.aired) <> "" then p.aired = anyStr(r.aired)
         end if
     end for
     ' An unknown date can become available after the server's background fill. Try again on a later focus.
-    if anyStr(r.aired) = "" then return
-    ' still on that show: add the date to its line now
+    ' still on that show: its line now says when it first aired, or what is known without a date
     if m.top.visible and not m.pick and m.fCell <> invalid and m.fCell.prog <> invalid and m.row >= 0 and m.row < m.view.Count() then
-        if m.view[m.row] = r.idx and m.fCell.prog.start = st then updateInfo(m.fCell)
+        if m.view[m.row] = r.idx and m.fCell.prog.start = st then m.subLbl.text = plainText(subLineAired(m.fCell.prog, truthy(ch.flagsNew)))
     end if
 end sub
 
@@ -673,7 +804,7 @@ sub updateInfo(c as Object)
     if c.prog <> invalid then
         p = c.prog
         setTitle(Left(p.title, 60), p.rating <> "")
-        m.subLbl.text = plainText(subLineAired(p))
+        m.subLbl.text = plainText(subLineAired(p, truthy(ch.flagsNew)))
         meta = fmtDay(p.start) + "  " + fmtClock(p.start) + dashSep() + fmtClock(p.stop) + dotSep() + chText
         if p.cat <> "" then meta = meta + dotSep() + p.cat
         mk = recMark(ch.numStr, p)
@@ -683,8 +814,12 @@ sub updateInfo(c as Object)
             meta = meta + dotSep() + "Set to record"
         end if
         m.metaLbl.text = plainText(meta)
-        m.descLbl.text = plainText(p.desc)
-        if anyStr(p.desc) = "" then wantDesc(m.view[m.row], ch, p)
+        if anyStr(p.desc) = "" and truthy(p.infoDone) then
+            m.descLbl.text = "No description available for this show."
+        else
+            m.descLbl.text = plainText(p.desc)
+        end if
+        wantDesc(m.view[m.row], ch, p)
         wantAired(m.view[m.row], ch, p)
         wantArt(ch, p)
         if p.rating <> "" then

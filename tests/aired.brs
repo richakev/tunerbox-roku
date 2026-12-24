@@ -17,12 +17,64 @@ sub main()
     check(subLineAired(p), "S11E32" + dotSep() + "Helen Mirren", "not asked for yet: as before")
     q = { ep: "", subtitle: "", teams: "", start: noon, aired: "2025-01-02" }
     check(subLineAired(q), "First aired Jan 2, 2025", "nothing else on the line")
+    testStatus(noon)
     testAirRequests()
+    testDetails()
     if m.failed = invalid then
         print "PASS: first aired"
     else
         print "FAILED: first aired"
     end if
+end sub
+
+sub testStatus(noon as Integer)
+    p = { ep: "S01E02", subtitle: "", teams: "", cat: "Series", start: noon, isNew: true, infoDone: true }
+    check(subLineAired(p), "New" + dotSep() + "S01E02", "new, no date")
+    p.aired = "2026-12-04"
+    check(subLineAired(p), "New" + dotSep() + "S01E02", "a premiere: the date is today's")
+    p.isNew = false
+    check(subLineAired(p), "First aired Dec 4, 2026" + dotSep() + "S01E02", "second showing the same day")
+    p.aired = ""
+    check(subLineAired(p, true), "S01E02", "date not asked for yet: nothing claimed")
+    p.airDone = true
+    check(subLineAired(p, true), "Previously aired" + dotSep() + "S01E02", "a repeat without a date")
+    check(subLineAired(p, false), "Original air date not listed" + dotSep() + "S01E02", "listings that flag nothing")
+    p.infoDone = false
+    check(subLineAired(p, true), "S01E02", "flags not known: nothing claimed")
+    f = { ep: "", subtitle: "1999", teams: "", cat: "Movie", start: noon, infoDone: true, airDone: true }
+    check(subLineAired(f, true), "1999", "a film")
+    g = { ep: "", subtitle: "", teams: "Texas at Texas A&M", cat: "Sports", start: noon, isLive: true, infoDone: true }
+    check(subLineAired(g), "Live" + dotSep() + "Texas at Texas A&M", "a live game")
+end sub
+
+' details from /api/guide: a failed request is asked again, a good one fills in the flags and description
+sub testDetails()
+    p = { start: 1000, stop: 2000 }
+    later = { start: 2000, stop: 3000 }
+    ch = { numStr: "2", programs: [p, later] }
+    m.chs = [ch]
+    m.top = { visible: false }
+    m.guide = m.top
+    m.descTimer = { control: "" }
+    m.wholeNum = CreateObject("roRegex", "^\d+$", "")
+    wantDesc(0, ch, p)
+    check(m.descTimer.control, "start", "details scheduled")
+    onDescTimer()
+    wantDesc(0, ch, p)
+    check(m.descTimer.control, "stop", "details asked for once")
+    ctx = { idx: 0, num: "2", start: 1000, stop: 22600 }
+    gotGuideDesc({ ok: false, data: invalid, ctx: ctx })
+    onDescReply()
+    wantDesc(0, ch, later)
+    check(m.descTimer.control, "start", "failed details asked for again")
+    onDescTimer()
+    rows = [{ start: 1000, descr: "About it", is_new: 1, is_live: 0 }, { start: 2000, descr: invalid, is_new: 0, is_live: 0 }]
+    data = {}
+    data["2"] = rows
+    gotGuideDesc({ ok: true, data: data, ctx: ctx })
+    onDescReply()
+    check(p.desc, "About it", "description stored")
+    if not truthy(p.isNew) or truthy(later.isNew) or not truthy(later.infoDone) or not truthy(ch.flagsNew) then check("wrong", "right", "flags stored")
 end sub
 
 sub testAirRequests()
