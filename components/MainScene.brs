@@ -178,6 +178,7 @@ sub init()
     m.placesTimer.duration = 2.5
     m.placesTimer.observeField("fire", "onPlacesTimer")
     mvInit()                ' multiview (MainMultiview.brs)
+    tuneInit()              ' channel surfing, tune times, low memory (MainTune.brs)
     m.guideTitle = ""
     m.useCache = true
     m.fromCache = false
@@ -249,6 +250,7 @@ end sub
 sub onLaunchHost()
     h = m.top.launchHost
     if h <> "" then
+        keepSave()
         regWrite("host", h)
         regWrite("lastUrl", "")
         m.quick = false
@@ -262,9 +264,11 @@ sub setStatus(text as String)
 end sub
 
 sub loadAll()
+    keepSave()
     m.base = normalizeBase(regRead("host", ""))
     m.odProg = {}           ' another (or a newer) TunerBox: the show-in-On-Demand answers again
     m.odProgOff = 0
+    surfDone()
     m.mode = "boot"
     m.guideDelay.control = "stop"
     if not m.quick then
@@ -308,14 +312,6 @@ sub quickPlay()
     m.statusGroup.visible = false
 end sub
 
-sub rememberChannel(idx as Integer)
-    ch = m.channels[idx]
-    noteRecent(ch.numStr)
-    regWrite("last", ch.numStr)
-    regWrite("lastUrl", ch.url)
-    regWrite("lastName", ch.name)
-end sub
-
 sub onGuideDelay()
     startGuideTask()
 end sub
@@ -345,6 +341,7 @@ sub onTaskResult()
     end if
 
     m.channels = r.channels
+    m.numIdx = invalid
     m.fromCache = r.fromCache
     m.epgCount = 0
     m.guide.channels = m.channels
@@ -406,11 +403,15 @@ sub startSavedGuide()
     m.sgTask.control = "RUN"
 end sub
 
-sub onSavedGuide()
+sub onSavedGuide(event as Object)
     t0 = CreateObject("roTimespan")
-    tk = m.sgTask
-    r = tk.result
-    if r = invalid or r.guideOnly = invalid then return
+    tk = event.getRoSGNode()
+    r = event.getData()
+    if r = invalid or r.guideOnly = invalid or tk.baseUrl <> m.base then return
+    if r.more = true then           ' it comes a few channels at a time (LoadTask sendGuide)
+        applyGuide(r.guide, true)
+        return
+    end if
     ' memory: the task's result would keep its copy of the guide; the {} isn't seen here. The task is kept
     ' until it's done: it may still be writing the ready-made copy for next launch
     tk.unobserveField("result")
@@ -425,7 +426,7 @@ end sub
 sub bootGuide(g as Dynamic)
     guideFresh = false
     if g <> invalid then
-        applyGuide(g)
+        applyGuide(g, false)
         ' fresh: the whole guide (both passes) fetched in the last 3 hours. "gFullTs" is only written once the
         ' second pass is in, so a guide saved with just the first hours (or by an older version, which wrote
         ' "gTs") is fetched again
@@ -492,6 +493,7 @@ sub onDeepLink()
         showToast("No channel " + id)
         return
     end if
+    surfDone()
     ' leave whatever screen is up and go straight to playback
     if m.dlg <> invalid then
         d = m.dlg
@@ -537,39 +539,39 @@ sub startGuideTask()
     m.guideTask.control = "RUN"
 end sub
 
-
-' how far ahead a guide goes: the latest end time of any show in it
-function guideReach(guideByNum as Object) as Integer
-    reach = 0
-    for each num in guideByNum
-        progs = guideByNum[num]
-        if progs <> invalid and progs.Count() > 0 then
-            lastP = progs[progs.Count() - 1]
-            if lastP.stop > reach then reach = lastP.stop
-        end if
-    end for
-    return reach
-end function
-
-' guideByNum = { "<channel number>": [programs] }  ->  channels + guide view
-function applyGuide(guideByNum as Object) as Integer
-    numToIdx = {}
-    for i = 0 to m.channels.Count() - 1
-        numToIdx[m.channels[i].numStr] = i
-    end for
+' guideByNum = { "<channel number>": [programs] }  ->  the guide view, which holds the only copy of the listings
+' (the scene asks it: showsAt and showNow, MainTune.brs)
+' more: only some of the channels, the rest are coming (LoadTask sendGuide); the guide view redraws once they're
+' all in. Returns how many channels have listings so far.
+function applyGuide(guideByNum as Object, more as Boolean) as Integer
+    if m.numIdx = invalid then
+        m.numIdx = {}
+        for i = 0 to m.channels.Count() - 1
+            m.numIdx[m.channels[i].numStr] = i
+        end for
+        m.guideGot = 0
+    end if
+    numToIdx = m.numIdx
     idxGuide = {}
-    n = 0
+    n = m.guideGot
     for each num in guideByNum.Keys()
         idx = numToIdx[num]
         if idx <> invalid then
-            m.channels[idx].programs = guideByNum[num]
             idxGuide[idx.ToStr()] = guideByNum[num]
             n = n + 1
         end if
     end for
+    if idxGuide.Count() > 0 then
+        m.guide.guidePart = true
+        m.guide.guideData = idxGuide
+        m.guide.guidePart = false
+    end if
+    m.guideGot = n
+    if more then return n
+    m.guideGot = 0
     m.epgCount = n
     m.cuFrom = 0
-    m.guide.guideData = idxGuide
+    m.guide.callFunc("guideDone")
     return n
 end function
 
@@ -577,6 +579,11 @@ sub onGuideResult(event as Object)
     ' this answer's own copy (the task's field may already hold the next one)
     r = event.getData()
     if r = invalid or r.ok = invalid then return      ' (the {} that clears it, below)
+    if event.getRoSGNode().baseUrl <> m.base then return        ' another TunerBox's, asked before the address changed
+    if r.more = true then           ' it comes a few channels at a time (LoadTask sendGuide)
+        applyGuide(r.guide, true)
+        return
+    end if
     m.guideLoading = false
     if not r.ok or r.count = 0 then
         if m.epgCount = 0 then showToast("No guide data available")
@@ -584,15 +591,15 @@ sub onGuideResult(event as Object)
     end if
     ' this comes twice: the first hours (shown at once), then the rest of the guide (replaces it quietly)
     m.guidePass = m.guidePass + 1
-    n = applyGuide(r.guide)
+    n = applyGuide(r.guide, false)
     ' the cache only counts as fresh once it has the whole guide; until then the next launch fetches again
     if r.full = true then
         regWrite("gFullTs", nowEpoch().ToStr())
         ' memory: the task's result would keep a copy of the whole guide for as long as the task is around
         m.guideTask.result = {}
     end if
-    if m.guidePass = 1 then print "[TunerBox] guide applied: " + n.ToStr() + " channels, through " + fmtClock(guideReach(r.guide))
-    if r.full = true then print "[TunerBox] guide complete: " + n.ToStr() + " channels, through " + fmtDay(guideReach(r.guide)) + " " + fmtClock(guideReach(r.guide))
+    if m.guidePass = 1 then print "[TunerBox] guide applied: " + n.ToStr() + " channels, through " + fmtClock(r.reach)
+    if r.full = true then print "[TunerBox] guide complete: " + n.ToStr() + " channels, through " + fmtDay(r.reach) + " " + fmtClock(r.reach)
 end sub
 
 ' ============================================================ favorites
@@ -780,7 +787,9 @@ end sub
 ' a channel on one of its feeds: alt 0 = main, 1.. = backups, as /api/stream/{n}?alt= numbers them
 sub playChannelFeed(idx as Integer, alt as Integer)
     if idx < 0 or idx >= m.channels.Count() then return
+    surfDone()
     mvForget()
+    tuneBegin(m.channels[idx].numStr, alt)
     ch = m.channels[idx]
     m.alt = alt
     m.altNum = ch.numStr
@@ -871,6 +880,7 @@ end sub
 ' showing the game that's on).
 sub tuneTo(idx as Integer)
     if idx < 0 or idx >= m.channels.Count() then return
+    surfDone()
     if mvRoute({ idx: idx }) then return        ' multiview: into the highlighted (or a new) picture
     if m.extern = invalid and m.playIdx = idx then
         ' already on: keep whichever feed it's playing
@@ -883,16 +893,8 @@ sub tuneTo(idx as Integer)
     showBanner()
 end sub
 
-sub changeChannel(delta as Integer)
-    n = m.channels.Count()
-    if n = 0 then return
-    idx = (m.curIdx + delta + n) mod n
-    commitChannel(idx)
-    playChannel(idx)
-    showBanner()
-end sub
-
 sub goLast()
+    surfDone()
     if m.lastIdx < 0 then return
     idx = m.lastIdx
     commitChannel(idx)
@@ -917,7 +919,10 @@ end sub
 sub onStandby()
     if m.top.standby then
         if m.inStandby then return
+        surfDone()
+        keepSave()
         m.inStandby = true
+        m.tune = invalid
         print "[TunerBox] standby: stopping playback"
         m.retryTimer.control = "stop"
         if m.rec <> invalid then
@@ -966,9 +971,11 @@ sub onVideoState()
     if st = "playing" then
         m.retries = 0
         m.busyFor = ""
+        tunePlaying()
         tsPlaying()
         if m.savedGuideWait then startSavedGuide()
     else if st = "error" or st = "finished" then
+        if m.surfing = true then return     ' the channel being left (MainTune.brs)
         ' every connection in use? TunerBox says (MainDvr.brs), then this carries on or offers what's on instead
         if busyAsk() then return
         liveFailed()
@@ -988,6 +995,7 @@ sub liveFailed()
         m.retryTimer.control = "start"
     else
         m.busyFor = ""
+        m.tune = invalid
         showToast("Channel unavailable")
     end if
 end sub
@@ -1023,6 +1031,7 @@ sub showStreamStats()
     end if
     lines.Push("Buffer underruns this channel: " + m.underruns.ToStr())
     lines.Push("Time to start: " + Str(v.timeToStartStreaming) + " s")
+    lines.Append(tuneLines())
     lines.Push(ccStatsLine())
     if m.alt > 0 then lines.Push("Feed: backup " + m.alt.ToStr() + " of " + chAlts(m.playIdx).ToStr())
     lines.Push(streamUrl({ url: withAlt(ch.url, m.alt), numStr: ch.numStr }))
@@ -1182,20 +1191,22 @@ function ccStatsLine() as String
 end function
 
 ' ============================================================ banner / toast
-function bannerInfo(ch as Object) as Object
+function bannerInfo(idx as Integer) as Object
+    ch = m.channels[idx]
     t = nowEpoch()
     info = { num: ch.numStr, name: ch.name, logo: ch.logo, title: ch.name, subtitle: "", times: "", pct: 0.0, nextText: "", rating: "" }
-    p = progAt(ch, t)
+    on = showsAt(idx, t)
+    p = on.now
     if p <> invalid then
         info.title = p.title
         info.subtitle = subLine(p)
         info.times = fmtClock(p.start) + dashSep() + fmtClock(p.stop)
         info.pct = (t - p.start) / (p.stop - p.start)
         info.rating = p.rating
-        ' its picture (TunerBox /api/art, every version): the banner shows it only once it loads
-        if Left(ch.url, Len(m.base)) = m.base and m.digitsRe.IsMatch(ch.numStr) then info.art = m.base + "/api/art/" + ch.numStr + "/" + anyStr(p.start)
-        nx = progAfter(ch, p.stop)
-        if nx <> invalid then info.nextText = "up next: " + nx.title
+        ' its picture (TunerBox /api/art, every version): the banner shows it only once it loads. Not for the
+        ' channels passed while surfing: TunerBox may have to fetch and shrink each one (surfBanner adds it)
+        if not m.surfing and Left(ch.url, Len(m.base)) = m.base and m.digitsRe.IsMatch(ch.numStr) then info.art = m.base + "/api/art/" + ch.numStr + "/" + anyStr(p.start)
+        if on.nxt <> invalid then info.nextText = "up next: " + on.nxt.title
     else
         if m.guideLoading then
             info.subtitle = "Guide loading..."
@@ -1207,7 +1218,7 @@ function bannerInfo(ch as Object) as Object
     ' a game on now: its score (bannerScoreAsk), at the front of the details
     k = "c:" + ch.numStr
     if m.bscore <> invalid and m.bscore.key = k and nowEpoch() - m.bscore.t < 180 then info.score = m.bscore.text
-    bannerScoreAsk(k)
+    if not m.surfing then bannerScoreAsk(k)
     d = cuDaysOf(ch.numStr)
     if d > 0 then info.flag = "CATCH-UP " + cuDaysText(d) + "   " + Chr(183) + "   More > Start this show over, or earlier shows in the Guide"
     return info
@@ -1215,14 +1226,14 @@ end function
 
 sub showBanner()
     if m.mv <> invalid then return          ' multiview labels its own pictures
-    if m.extern <> invalid then
+    if m.extern <> invalid and not m.surfing then
         m.hud.callFunc("showBanner", externInfo())
         return
     end if
     if m.curIdx < 0 then return
     updateHudFav()
     odHudSync(false)        ' the bar's Watch On Demand button, when the show on now is in On Demand
-    m.hud.callFunc("showBanner", bannerInfo(m.channels[m.curIdx]))
+    m.hud.callFunc("showBanner", bannerInfo(m.curIdx))
 end sub
 
 sub showToast(text as String)
@@ -1268,6 +1279,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     if m.mode = "rec" then return recKey(key)
 
     if m.mode <> "live" then return false
+    if key <> "up" and key <> "down" then surfSettle()     ' surfing: this key is for the channel it stopped on
     if alertKey(key) then return true       ' a game card is up: OK watches it, Back dismisses it
     if m.mv <> invalid then return mvKey(key)
     if tsKey(key) then return true      ' Play pauses, Rew / FF skip (when TunerBox can: MainTimeshift.brs)
@@ -1278,7 +1290,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         changeChannel(-1)
     else if key = "OK" then
         odHudSync(true)
-        m.hud.callFunc("showBar", bannerInfo(m.channels[m.curIdx]))
+        m.hud.callFunc("showBar", bannerInfo(m.curIdx))
     else if key = "left" then
         showBanner()
     else if key = "right" or key = "fastforward" then
@@ -1353,6 +1365,7 @@ end sub
 
 ' the bar's screens, and the More list's actions
 sub hudAction(id as String)
+    if id <> "chup" and id <> "chdn" then surfSettle()
     if id = "more" then
         showMore()
     else if id = "odprog" then
@@ -1361,11 +1374,11 @@ sub hudAction(id as String)
         m.hud.callFunc("hideAll")
         if m.curIdx >= 0 and m.extern = invalid then
             ch = m.channels[m.curIdx]
-            playCatchup(ch.numStr, progAt(ch, nowEpoch()))
+            playCatchup(ch.numStr, showNow(m.curIdx))
         end if
     else if id = "record" then
         m.hud.callFunc("hideAll")
-        if m.curIdx >= 0 and m.extern = invalid then dvrRecord(m.curIdx, progAt(m.channels[m.curIdx], nowEpoch()))
+        if m.curIdx >= 0 and m.extern = invalid then dvrRecord(m.curIdx, showNow(m.curIdx))
     else if id = "home" then
         m.hud.callFunc("hideAll")
         openHome()
@@ -1444,7 +1457,7 @@ function moreItems() as Object
     items.Push({ id: "last", label: "Last channel" })
     if onCh then
         ch = m.channels[m.curIdx]
-        if cuAvailable(ch.numStr, progAt(ch, nowEpoch())) then items.Push({ id: "startover", label: "Start this show over" })
+        if cuAvailable(ch.numStr, showNow(m.curIdx)) then items.Push({ id: "startover", label: "Start this show over" })
         if m.odHud <> invalid then items.Push({ id: "odprog", label: "Watch On Demand" })
         if m.dvrOn then items.Push({ id: "record", label: "Record this show" })
     end if
@@ -2100,6 +2113,8 @@ sub watchFeed(f as Object)
 end sub
 
 sub playExternal(ex as Object)
+    surfDone()
+    m.tune = invalid
     mvForget()
     m.extern = ex
     u = withDevice(withBuffer(tsUrl(ccUrl(ex.url))))
@@ -2212,23 +2227,15 @@ end sub
 function localSearch(q as String) as Object
     ql = LCase(q.Trim())
     items = []
-    t = nowEpoch()
-    progs = []
-    for i = 0 to m.channels.Count() - 1
-        ch = m.channels[i]
+    for each ch in m.channels
         if Instr(1, LCase(ch.name), ql) > 0 then
             items.Push({ k: "ch", num: ch.numStr, name: ch.name, title: "", sub: "", right: "", start: 0, stop: 0 })
         end if
-        if ch.programs <> invalid and Len(ql) >= 2 and progs.Count() < 300 then
-            for each p in ch.programs
-                if p.stop > t and Instr(1, LCase(p.title), ql) > 0 then
-                    progs.Push({ k: "pg", num: ch.numStr, name: ch.name, title: p.title, sub: "", right: "", start: p.start, stop: p.stop })
-                end if
-            end for
-        end if
         if items.Count() >= 150 then exit for
     end for
-    progs.SortBy("start")
+    progs = invalid
+    if Len(ql) >= 2 then progs = m.guide.callFunc("findShows", { q: ql, t: nowEpoch() })
+    if progs = invalid then return items
     for each p in progs
         if items.Count() >= 200 then exit for
         items.Push(p)
@@ -2404,6 +2411,7 @@ sub onDlgButton()
     if dvrDialog(kind, action) then return
     if kind = "host" then
         if action = "ok" and txt.Trim() <> "" then
+            keepSave()
             regWrite("host", txt.Trim())
             regWrite("lastUrl", "")
             m.quick = false
@@ -2418,7 +2426,10 @@ sub onDlgButton()
             end if
         end if
     else if kind = "exit" then
-        if action = "exit" then m.top.exitApp = true
+        if action = "exit" then
+            keepSave()
+            m.top.exitApp = true
+        end if
     else if kind = "opts" then
         if action = "watch" then
             onGuideTuneIdx(m.optReq.chIdx)
@@ -2823,7 +2834,7 @@ sub bannerScoreGot(r as Object)
     m.bscore = { key: k, text: scoreLine(g), t: nowEpoch() }
     ' the banner is up on that channel: show it now
     if m.mode = "live" and m.extern = invalid and placesKey() = k and m.curIdx >= 0 and m.curIdx < m.channels.Count() then
-        m.hud.callFunc("refreshBanner", bannerInfo(m.channels[m.curIdx]))
+        m.hud.callFunc("refreshBanner", bannerInfo(m.curIdx))
     end if
 end sub
 
@@ -4007,7 +4018,7 @@ sub odHudSync(askNow as Boolean)
     p = invalid
     if m.mode = "live" and m.extern = invalid and m.mv = invalid and m.curIdx >= 0 and m.curIdx < m.channels.Count() then
         ch = m.channels[m.curIdx]
-        p = progAt(ch, nowEpoch())
+        p = showNow(m.curIdx)
     end if
     if ch = invalid or not odProgCan(ch.numStr, p) then
         odHudSet(invalid, invalid, invalid)
@@ -4148,33 +4159,11 @@ sub gotPastGuide(r as Object)
                     add.Push({ start: epochOf(p.start), stop: epochOf(p.stop), title: anyStr(p.title), subtitle: anyStr(p.subtitle), desc: anyStr(p.descr), cat: anyStr(p.category), ep: anyStr(p.episode), rating: anyStr(p.rating) })
                 end if
             end for
-            merged = mergeProgs(ch.programs, add)
-            ch.programs = merged
-            out[i.ToStr()] = merged
+            out[i.ToStr()] = add
         end if
     end for
-    if out.Count() > 0 then m.guide.guideData = out
+    if out.Count() > 0 then m.guide.callFunc("addPast", out)
 end sub
-
-' a channel's shows with earlier ones added (one per start time), in time order
-function mergeProgs(have as Dynamic, add as Object) as Object
-    seen = {}
-    out = []
-    if Type(have) = "roArray" then
-        for each p in have
-            seen[p.start.ToStr()] = true
-            out.Push(p)
-        end for
-    end if
-    for each p in add
-        if seen[p.start.ToStr()] = invalid then
-            seen[p.start.ToStr()] = true
-            out.Push(p)
-        end if
-    end for
-    out.SortBy("start")
-    return out
-end function
 
 ' ============================================================ On Demand playback
 ' TunerBox streams a title from a start time (ss) like a live channel, so the position is
@@ -4245,6 +4234,7 @@ end sub
 sub vodStart(at as Float)
     v = m.vod
     if v = invalid then return
+    m.tune = invalid
     mvForget()
     tsDrop()
     m.seekTimer.control = "stop"
@@ -4570,16 +4560,6 @@ function homeAtStart() as Boolean
     return m.homeOn and regRead("homeStart", "1") = "1"
 end function
 
-' channels this Roku tuned to, newest first (Home > Recent channels)
-sub noteRecent(num as String)
-    if num = "" then return
-    out = [num]
-    for each n in regRead("recent", "").Split(",")
-        if n <> "" and n <> num and out.Count() < 12 then out.Push(n)
-    end for
-    regWrite("recent", out.Join(","))
-end sub
-
 sub fetchSettings()
     homeApi("settings", "/api/settings", "", invalid, {})
     homeApi("catchup", "/api/catchup", "", invalid, {})
@@ -4597,10 +4577,29 @@ sub homeApi(tag as String, path as String, method as String, body as Dynamic, ct
     t.apiTag = tag
     t.apiCtx = ctx
     t.observeField("result", "onHomeApi")
+    m.homeTasks = keepTasks(m.homeTasks)
     m.homeTasks.Push(t)
-    if m.homeTasks.Count() > 8 then m.homeTasks.Shift()
     t.control = "RUN"
 end sub
+
+' Makes room for one more request: finished ones go first, oldest first. One still waiting for its answer is only
+' let go past 24: dropping it could lose the answer (scrolling the guide asks for two things per show, and a
+' lost one left that show without its description).
+function keepTasks(tasks as Object) as Object
+    extra = tasks.Count() - 7
+    out = []
+    for each t in tasks
+        if extra > 0 and t.state <> "run" and t.state <> "init" then
+            extra = extra - 1
+        else
+            out.Push(t)
+        end if
+    end for
+    while out.Count() > 23
+        out.Shift()
+    end while
+    return out
+end function
 
 sub onHomeApi(event as Object)
     r = event.getData()
@@ -4756,7 +4755,7 @@ sub openHomeScreen(screen as String)
     m.returnHome = false
     m.mode = "home"
     m.home.baseUrl = m.base
-    m.home.recent = regRead("recent", "")
+    m.home.recent = recentNums()
     m.home.dvrOn = m.dvrOn
     m.home.screen = screen
     m.home.callFunc("openHome")
@@ -5040,6 +5039,7 @@ end sub
 ' The recorded file is played as it is (GET /api/recordings/<id>/file), so skipping is a normal seek.
 ' Where you got to is saved on TunerBox, so any screen can resume it.
 sub playRecording(it as Object, from as Float)
+    m.tune = invalid
     mvForget()
     tsDrop()
     if m.menu.visible then m.menu.callFunc("closeMenu")

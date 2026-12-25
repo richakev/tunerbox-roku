@@ -400,6 +400,20 @@ sub closeOD()
     m.top.setFocus(false)
 end sub
 
+' low memory: lists, details and posters, while another screen is up (they're fetched again on the way back)
+sub freeMemory()
+    if m.top.visible then return
+    cacheClear()
+    m.details = {}
+    m.nDetails = 0
+    for each tile in m.tiles
+        tile.poster.uri = ""
+    end for
+    for each p in m.preload
+        p.uri = ""
+    end for
+end sub
+
 ' ============================================================ over another screen (Search)
 ' A movie found by Search: only its panel (and Pick a version) over the Search screen, the rest of On Demand
 ' hidden. Closing them hands back to the scene (request "overlayDone"); playing goes through it as usual.

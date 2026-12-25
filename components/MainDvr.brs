@@ -594,7 +594,7 @@ sub busyGot(r as Object)
     q = r.ctx.q
     if m.busyWait <> q then return
     m.busyWait = ""
-    if busyQuery() <> q or m.video.state = "playing" then return
+    if m.surfing = true or busyQuery() <> q or m.video.state = "playing" then return
     full = invalid
     if r.ok and Type(r.data) = "roAssociativeArray" then full = r.data.full
     if Type(full) <> "roArray" or full.Count() = 0 or m.mode <> "live" or m.dlg <> invalid then
@@ -602,6 +602,7 @@ sub busyGot(r as Object)
         return
     end if
     m.busyFor = ""
+    m.tune = invalid
     m.retryTimer.control = "stop"
     m.video.control = "stop"
     showBusy(full)

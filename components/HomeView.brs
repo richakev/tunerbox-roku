@@ -121,8 +121,10 @@ sub onSafe()
     end if
 end sub
 
-' colours kept for drawing; again on each open, in case the theme changed
+' colours kept for drawing; again on each open, in case the theme changed (m.look: draw everything again)
 sub homeColors()
+    if m.look = invalid then m.look = 0
+    m.look = m.look + 1
     m.YELLOW = thm("0xFFC845FF")
     m.DIM = thm("0x9FB3DCFF")
     ' tile colours by name (as the web: a title keeps its colour)
@@ -151,7 +153,7 @@ sub buildNodes()
         m.rowsGroup.appendChild(slot.label)
         slot.tiles = []
         for k = 0 to m.NTILES - 1
-            n = {}
+            n = { sig: "" }         ' what's drawn in it (drawTile); "" when hidden
             n.ring = mkRect(0, 0, 10, 10, m.YELLOW)
             n.bg = mkRect(0, 0, 10, 10, m.TONES[0])
             n.logo = mkPoster("scaleToFit")
@@ -237,6 +239,19 @@ sub closeHome()
     m.clockTimer.control = "stop"
     m.top.visible = false
     m.top.setFocus(false)
+end sub
+
+' low memory: the pictures and logos, while another screen is up (drawTile sets them again)
+sub freeMemory()
+    if m.top.visible then return
+    for each slot in m.slots
+        for each n in slot.tiles
+            n.sig = ""
+            for each f in ["logo", "pic", "teamLogo1", "teamLogo2"]
+                n[f].uri = ""
+            end for
+        end for
+    end for
 end sub
 
 sub reload()
@@ -688,6 +703,13 @@ end function
 sub drawNav(row as Object, y as Integer, cur as Boolean)
     ' as the web top bar: plain dimmed words; the highlighted one in an accent pill
     sel = colOf(row)
+    names = []
+    for each it in row.items
+        names.Push(it.label)
+    end for
+    sig = FormatJson([m.look, m.NAV_X, y, cur, sel, names])
+    if m.navSig = sig then return
+    m.navSig = sig
     x = m.NAV_X
     for i = 0 to m.chips.Count() - 1
         c = m.chips[i]
@@ -746,6 +768,7 @@ sub drawSlot(slot as Object, row as Object, y as Integer, cur as Boolean)
 end sub
 
 sub hideTile(tile as Object)
+    tile.sig = ""
     for each f in tileFields()
         tile[f].visible = false
     end for
@@ -758,6 +781,15 @@ sub drawTile(n as Object, it as Object, x as Integer, y as Integer, w as Integer
     if m.bad[pic] <> invalid then pic = ""
     logo = v.logo
     if m.bad[logo] <> invalid then logo = ""
+    if m.bad[v.logo1] <> invalid then v.logo1 = ""
+    if m.bad[v.logo2] <> invalid then v.logo2 = ""
+    if v.pct > 100 then v.pct = 100
+    barW = Int(w * v.pct / 100)
+
+    ' already showing exactly this: leave its nodes alone (Home reloads every minute, and little of it changes)
+    sig = FormatJson([m.look, x, y, w, poster, sel, pic, logo, v.logo1, v.logo2, v.num, v.badge, v.live, v.dim, v.title, v.subt, v.tone, v.pct > 0, barW])
+    if n.sig = sig then return
+    n.sig = sig
 
     n.ring.visible = sel
     if sel then
@@ -892,12 +924,10 @@ sub drawTile(n as Object, it as Object, x as Integer, y as Integer, w as Integer
     n.barBg.visible = showBar
     n.bar.visible = showBar
     if showBar then
-        p = v.pct
-        if p > 100 then p = 100
         n.barBg.translation = [x, y + h - 7]
         n.barBg.width = w
         n.bar.translation = [x, y + h - 7]
-        n.bar.width = Int(w * p / 100)
+        n.bar.width = barW
     end if
 end sub
 
@@ -1137,6 +1167,9 @@ sub drawInfo()
         meta = joinDot([fmtDay(startAt) + " " + fmtClock(startAt), anyStr(it.number) + " " + anyStr(it.channel_name), st], sep)
         desc = anyStr(it.descr)
     end if
+    sig = FormatJson([title, sb, meta, desc])
+    if m.infoSig = sig then return
+    m.infoSig = sig
     m.titleLbl.text = plainText(title)
     m.subLbl.text = plainText(sb)
     m.metaLbl.text = plainText(meta)

@@ -298,11 +298,86 @@ sub onGuideData()
         idx = Int(Val(key))
         if idx >= 0 and idx < m.chs.Count() then m.chs[idx].programs = data[key]
     end for
+    if m.top.guidePart = true then return
+    guideDone()
+end sub
+
+' the listings are all in: show them
+sub guideDone()
     computeDataMax()
     if m.top.visible and m.view.Count() > 0 then
         if m.maxT < m.dataMax then m.maxT = m.dataMax
         if m.genre <> "" then refilter(false) else redraw()
     end if
+end sub
+
+' ------------------------------------------------------------ the scene's questions about the listings
+' info = { idx (channel), t }  ->  { now, nxt }: the show on at t and the one after it (invalid: none)
+function showsAt(info as Object) as Object
+    out = { now: invalid, nxt: invalid }
+    if info.idx < 0 or info.idx >= m.chs.Count() then return out
+    ch = m.chs[info.idx]
+    out.now = progAt(ch, info.t)
+    if out.now <> invalid then out.nxt = progAfter(ch, out.now.stop)
+    return out
+end function
+
+' info = { q (lower case), t }  ->  the shows still to end at t with q in the title, soonest first, as Search's rows
+function findShows(info as Object) as Object
+    out = []
+    for each ch in m.chs
+        if out.Count() >= 300 then exit for
+        if ch.programs <> invalid then
+            for each p in ch.programs
+                if p.stop > info.t and Instr(1, LCase(p.title), info.q) > 0 then
+                    out.Push({ k: "pg", num: ch.numStr, name: ch.name, title: p.title, sub: "", right: "", start: p.start, stop: p.stop })
+                end if
+            end for
+        end if
+    end for
+    out.SortBy("start")
+    return out
+end function
+
+' earlier (catch-up) shows: { "<channel index>": [programs] }, added to what each channel has
+sub addPast(byIdx as Object)
+    for each key in byIdx
+        idx = Int(Val(key))
+        if idx >= 0 and idx < m.chs.Count() then m.chs[idx].programs = mergeProgs(m.chs[idx].programs, byIdx[key])
+    end for
+    guideDone()
+end sub
+
+' a channel's shows with earlier ones added (one per start time), in time order
+function mergeProgs(have as Dynamic, add as Object) as Object
+    seen = {}
+    out = []
+    if Type(have) = "roArray" then
+        for each p in have
+            seen[p.start.ToStr()] = true
+            out.Push(p)
+        end for
+    end if
+    for each p in add
+        if seen[p.start.ToStr()] = invalid then
+            seen[p.start.ToStr()] = true
+            out.Push(p)
+        end if
+    end for
+    out.SortBy("start")
+    return out
+end function
+
+' low memory: let go of the listings outside these times and the pictures (not while the guide is open)
+sub trimGuide(info as Object)
+    if m.top.visible then return
+    trimListings(m.chs, info.tFrom, info.tTo)
+    computeDataMax()
+    m.artWant = ""
+    m.artPic.uri = ""
+    for each n in m.rowPool
+        n.logo.uri = ""
+    end for
 end sub
 
 sub onRecMarks()
@@ -751,6 +826,9 @@ sub onDescReply()
             p.isLive = d.isLive
             p.infoDone = true
             if d.isNew then ch.flagsNew = true
+        else if p.stop > r.start and p.start < r.stop then
+            ' answered, but this show isn't in it (the listings changed since): say so, don't leave it blank
+            p.infoDone = true
         end if
     end for
     ' the focused show is one of them: show its description now

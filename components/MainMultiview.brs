@@ -491,6 +491,7 @@ sub mvStartStream()
     c.live = true
     c.streamFormat = "ts"
     m.extern = invalid
+    m.tune = invalid
     m.playIdx = -1
     if onTv then setPreviewSize(false)
     m.video.control = "stop"
@@ -728,7 +729,7 @@ sub mvRender()
             else if t.key = "" then
                 idx = chIndexByNum(t.num)
                 if idx >= 0 then
-                    pg = progAt(m.channels[idx], nowEpoch())
+                    pg = showNow(idx)
                     if pg <> invalid then c.now = anyStr(pg.title)
                 end if
             end if
@@ -1007,7 +1008,7 @@ sub mvPicker(layout as String, slot as Integer)
         end if
     end for
     nrec = 0
-    for each n in regRead("recent", "").Split(",")
+    for each n in recentNums().Split(",")
         if nrec >= 4 then exit for
         idx = chIndexByNum(n)
         if n <> "" and idx >= 0 and playing[n] = invalid and m.favs[n] = invalid then

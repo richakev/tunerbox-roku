@@ -33,7 +33,7 @@
            (placed by fillBanner) -->
       <Label id="chNum" translation="[40,62]" height="110" vertAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
       <Poster id="chLogoBg" uri="pkg:/images/round.9.png" translation="[0,78]" width="150" height="80" blendColor="0xFFFFFFFF" />
-      <Poster id="chLogo" translation="[0,84]" width="130" height="68" loadDisplayMode="scaleToFit" />
+      <Poster id="chLogo" translation="[0,84]" width="130" height="68" loadWidth="130" loadHeight="68" loadDisplayMode="scaleToFit" />
       <Label id="chName" visible="false" />
       <Label id="titleLbl" translation="[300,60]" height="58" vertAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
       <Group id="badge" visible="false">

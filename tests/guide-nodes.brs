@@ -25,6 +25,7 @@ sub main()
     testFewerChannels()
     testRecMarks()
     testLayers()
+    testQuestions()
     if m.failed = invalid then
         print "PASS: guide node reuse"
     else
@@ -109,6 +110,26 @@ sub setupGuide(nch as Integer)
 end sub
 
 ' ---------------------------------------------------------------- tests
+' the scene has no listings of its own: it asks for them
+sub testQuestions()
+    setupGuide(3)
+    m.maxT = 0
+    r = showsAt({ idx: 1, t: 5500 })
+    check(r.now.title, "Show 1-1", "on now")
+    check(r.nxt.title, "Show 1-2", "up next")
+    r = showsAt({ idx: 1, t: 100 })
+    check(r.now = invalid and r.nxt = invalid, true, "nothing on then")
+    check(showsAt({ idx: 99, t: 5500 }).now = invalid, true, "no such channel")
+    m.chs[2].programs = invalid
+    check(showsAt({ idx: 2, t: 5500 }).now = invalid, true, "a channel without listings")
+    f = findShows({ q: "show 0-", t: 5500 })
+    check(f.Count(), 5, "Search: shows not over yet")
+    check(f[0].title + " " + f[0].num, "Show 0-1 1", "soonest first, with its channel")
+    addPast({ "0": [{ start: 1800, stop: 3600, title: "Earlier", cat: "", teams: "" }, { start: 3600, stop: 5400, title: "Dup", cat: "", teams: "" }] })
+    check(m.chs[0].programs.Count(), 7, "an earlier show added, one it had isn't doubled")
+    check(m.chs[0].programs[0].title, "Earlier", "in time order")
+end sub
+
 sub testScrollMakesNothing()
     redraw()
     after = m.made

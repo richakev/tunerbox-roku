@@ -13,6 +13,19 @@ sub regWrite(key as String, value as String)
     sec.Flush()
 end sub
 
+' several values in one write to storage; what's already saved isn't written again
+sub regWriteAll(values as Object)
+    sec = CreateObject("roRegistrySection", "tunerbox")
+    changed = false
+    for each key in values
+        if not sec.Exists(key) or sec.Read(key) <> values[key] then
+            sec.Write(key, values[key])
+            changed = true
+        end if
+    end for
+    if changed then sec.Flush()
+end sub
+
 ' searches typed lately, the latest first (at most 5). list: "vodRecent" (On Demand) or "searchRecent" (Search)
 function recentSearches(list = "vodRecent" as String) as Object
     v = ParseJson(regRead(list, "[]"))
@@ -120,6 +133,34 @@ function dashSep() as String
 end function
 
 ' ------------------------------------------------------------ guide data
+' how far ahead a guide goes: the latest end time of any show in it
+function guideReach(guideByNum as Object) as Integer
+    reach = 0
+    for each num in guideByNum
+        progs = guideByNum[num]
+        if progs <> invalid and progs.Count() > 0 then
+            lastP = progs[progs.Count() - 1]
+            if lastP.stop > reach then reach = lastP.stop
+        end if
+    end for
+    return reach
+end function
+
+' drop the shows that ended by tFrom or start from tTo on (each channel's are in time order)
+sub trimListings(channels as Object, tFrom as Integer, tTo as Integer)
+    for each ch in channels
+        list = ch.programs
+        if list <> invalid then
+            while list.Count() > 0 and list[0].stop <= tFrom
+                list.Shift()
+            end while
+            while list.Count() > 0 and list[list.Count() - 1].start >= tTo
+                list.Pop()
+            end while
+        end if
+    end for
+end sub
+
 function progAt(ch as Object, t as Integer) as Object
     if ch.programs = invalid then return invalid
     for each p in ch.programs

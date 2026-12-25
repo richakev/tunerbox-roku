@@ -16,7 +16,7 @@ sub loadData()
         m.fromRows = false
         g = readGuideCache()
         print "[TunerBox] saved guide read in " + t0.TotalMilliseconds().ToStr() + " ms"
-        m.top.result = { ok: true, guideOnly: true, guide: g }
+        sendGuide({ ok: true, guideOnly: true, guide: g })
         ' read the slow way (no ready-made copy: a guide saved before there was one, and still fresh, so
         ' nothing new gets downloaded): make the copy now, once the guide is handed over, for next launch
         if m.fromRows and g <> invalid then saveGuideView(g)
@@ -1257,6 +1257,31 @@ sub sendBoot(result as Object)
     m.top.result = result
 end sub
 
+' Hand a guide to the scene 25 channels at a time. Each result is copied to the screen's thread, and a whole
+' guide in one go froze the screen while that happened; in between, it can draw and answer the remote.
+' All but the last are { ok, guideOnly, guide, more: true }; the last is res itself with the last channels,
+' and `reach`: the end of the latest show in the whole guide.
+sub sendGuide(res as Object)
+    g = res.guide
+    if g = invalid or g.Count() = 0 then
+        m.top.result = res
+        return
+    end if
+    res.reach = guideReach(g)
+    keys = g.Keys()
+    part = {}
+    for i = 0 to keys.Count() - 1
+        part[keys[i]] = g[keys[i]]
+        if part.Count() >= 25 and i < keys.Count() - 1 then
+            m.top.result = { ok: true, guideOnly: res.guideOnly, guide: part, more: true }
+            part = {}
+            Sleep(10)
+        end if
+    end for
+    res.guide = part
+    m.top.result = res
+end sub
+
 ' ============================================================ guide
 ' Two passes, so the guide opens quickly but still reaches well ahead: the first asks for guideHours (3)
 ' and hands it over; the second asks for guideMore (24) and hands that over too, replacing the first.
@@ -1313,7 +1338,7 @@ sub loadGuide()
     ' no second pass after all (e.g. no listings): stop its download
     if full and f2 <> invalid then f2.x.AsyncCancel()
     if full then f2 = invalid
-    m.top.result = result
+    sendGuide(result)
     ' api/guide and epg.xml: the text to save, made from the guide (guide.json keeps the text it downloaded).
     ' Only when there's no second pass: making it would hold that one up
     if full and src <> "guide.json" and guide <> invalid and guide.Count() > 0 then m.guideTxt = FormatJson({ programs: progsToRows(guide), matchups: teamsOf(guide) })
@@ -1342,7 +1367,7 @@ sub loadGuide()
             n2 = g2.Count()
             print "[TunerBox] guide extended (" + src + ", " + more.ToStr() + " h): " + n2.ToStr() + " channels, " + t1.TotalMilliseconds().ToStr() + " ms"
             res2 = { ok: true, guide: g2, count: n2, source: src, full: true }
-            m.top.result = res2
+            sendGuide(res2)
             res2 = invalid
             if src = "api/guide" then writeCache("guide", FormatJson({ programs: progsToRows(g2), matchups: teamsOf(g2) }))
             saveGuideView(g2)

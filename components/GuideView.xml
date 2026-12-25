@@ -5,6 +5,8 @@
   <interface>
     <field id="channels" type="array" onChange="onChannels" />
     <field id="guideData" type="assocarray" onChange="onGuideData" />
+    <!-- true while guideData is only some of the channels: no redraw until guideDone -->
+    <field id="guidePart" type="boolean" value="false" />
     <field id="favs" type="assocarray" alwaysNotify="true" onChange="onFavs" />
     <field id="focusedChannel" type="integer" value="-1" />
     <field id="tuneRequest" type="integer" alwaysNotify="true" />
@@ -39,6 +41,13 @@
     <field id="previewRect" type="array" />
     <function name="openGuide" />
     <function name="closeGuide" />
+    <function name="guideDone" />
+    <!-- this view holds the only copy of the listings; the scene asks for what it needs -->
+    <function name="showsAt" />
+    <function name="findShows" />
+    <function name="addPast" />
+    <!-- low memory: { tFrom, tTo }, listings outside those times are let go -->
+    <function name="trimGuide" />
     <function name="jumpToNumber" />
     <!-- category filter: "" (all) | movies | sports | news | kids -->
     <function name="setGenre" />

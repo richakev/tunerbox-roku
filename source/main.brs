@@ -51,10 +51,12 @@ sub Main(args as Dynamic)
             handleArgs(scene, msg.getInfo())
         else if msgType = "roAppMemoryNotificationEvent" then
             logMemory(memMon, "warning")
+            scene.memLow = true
         else if msgType = "roDeviceInfoEvent" then
             info = msg.GetInfo()
             if info <> invalid and info.generalMemoryLevel <> invalid then
                 print "[memory] device memory level: "; info.generalMemoryLevel
+                if LCase(info.generalMemoryLevel) <> "normal" then scene.memLow = true
             end if
         else if msgType = "roCECStatusEvent" then
             if msg.GetMessage() = "CECStatus" then

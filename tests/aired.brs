@@ -75,6 +75,32 @@ sub testDetails()
     onDescReply()
     check(p.desc, "About it", "description stored")
     if not truthy(p.isNew) or truthy(later.isNew) or not truthy(later.infoDone) or not truthy(ch.flagsNew) then check("wrong", "right", "flags stored")
+    ' answered without this show: known to have no details, not left blank
+    gone = { start: 3000, stop: 4000 }
+    away = { start: 90000, stop: 91000 }
+    ch.programs = [gone, away]
+    gotGuideDesc({ ok: true, data: data, ctx: ctx })
+    onDescReply()
+    if not truthy(gone.infoDone) then check("blank", "said so", "show missing from the answer")
+    if truthy(away.infoDone) then check("marked", "left", "a show that wasn't asked about")
+    testKeepTasks()
+end sub
+
+sub testKeepTasks()
+    tasks = []
+    for i = 1 to 10
+        tasks.Push({ n: i, state: "run" })
+    end for
+    check(keepTasks(tasks).Count().ToStr(), "10", "requests still waiting are kept")
+    tasks[4].state = "stop"
+    tasks[6].state = "done"
+    left = keepTasks(tasks)
+    check(left.Count().ToStr(), "8", "finished ones make room")
+    check(left[4].n.ToStr(), "6", "only the finished ones")
+    for i = 11 to 40
+        tasks.Push({ n: i, state: "run" })
+    end for
+    check(keepTasks(tasks).Count().ToStr(), "23", "never without limit")
 end sub
 
 sub testAirRequests()

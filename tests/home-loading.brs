@@ -11,6 +11,7 @@ sub main()
     testStaleResults()
     testSelection()
     testScores()
+    testTileReuse()
     print "PASS: Home progressive loading"
 end sub
 
@@ -198,6 +199,46 @@ sub testSelection()
     fresh.sports = [fresh.sports[1], fresh.sports[0]]
     onSportsLoaded(response(fresh, m.tasks.Peek().apiCtx))
     check(curItem().p.title = "Second game" and colOf(m.rows[m.r]) = 0, "sports reorder preserves selected game")
+end sub
+
+' a tile that already shows the same thing isn't drawn again
+sub testTileReuse()
+    _brs_.mockFunction("tone", function(s as String) as Integer
+        return 0
+    end function)
+    _brs_.mockFunction("thm", function(c as String) as String
+        return c
+    end function)
+    homeColors()
+    m.TH = 160
+    m.bad = {}
+    n = { sig: "" }
+    for each f in tileFields()
+        n[f] = { visible: false, uri: "", font: { size: 0 } }
+    end for
+    it = { t: "rec", id: "5", title: "Film", subtitle: "S", art: true, position: 200.0, duration: 1000.0 }
+    m.RESUME_MIN = 30
+    drawTile(n, it, 0, 0, 200, false, false)
+    check(n.title.text = "Film" and n.bar.width = 40, "tile drawn")
+    n.title.text = "untouched"
+    drawTile(n, it, 0, 0, 200, false, false)
+    check(n.title.text = "untouched", "same again: nodes left alone")
+    drawTile(n, it, 0, 0, 200, false, true)
+    check(n.title.text = "Film" and n.ring.visible, "highlight moved onto it: drawn")
+    it.position = 500.0
+    drawTile(n, it, 0, 0, 200, false, true)
+    check(n.bar.width = 100, "progress moved: drawn")
+    m.bad[n.pic.uri] = true
+    drawTile(n, it, 0, 0, 200, false, true)
+    check(not n.pic.visible, "picture failed: drawn without it")
+    n.title.text = "old colours"
+    homeColors()
+    drawTile(n, it, 0, 0, 200, false, true)
+    check(n.title.text = "Film", "colours changed: drawn")
+    hideTile(n)
+    check(not n.bg.visible, "hidden")
+    drawTile(n, it, 0, 0, 200, false, true)
+    check(n.bg.visible, "shown again after being hidden")
 end sub
 
 sub testScores()

@@ -216,7 +216,7 @@ function tsInfo() as Object
     if m.extern <> invalid then
         info = externInfo()
     else if m.curIdx >= 0 and m.curIdx < m.channels.Count() then
-        info = bannerInfo(m.channels[m.curIdx])
+        info = bannerInfo(m.curIdx)
     else
         info = { num: "", name: "", logo: "", title: "", subtitle: "", times: "", pct: 0.0, nextText: "", rating: "" }
     end if

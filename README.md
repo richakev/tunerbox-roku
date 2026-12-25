@@ -101,6 +101,21 @@ playing almost immediately, then refreshes the guide in the background
 - MENU > "Hide unmapped 20000+ channels" (default ON) removes the thousands of channels without a real
   number, which makes the cache tiny and loading much faster. Turn it off to see everything.
 
+## Channel surfing, tune times, low memory
+- Up/Down show each channel's banner at once; the stream starts 0.3 s after the last press, so passing five
+  channels opens one stream. Last channel and Recent channels skip the ones passed. The show's picture and a game's
+  score join the banner when the presses stop.
+- The channel to come back to and Recent channels are saved in one write, once the picture is up.
+- The guide view holds the only copy of the listings; the banner, Search and the rest ask it for what they show.
+- Home reloads every minute but only redraws the tiles that changed.
+- Stream stats shows how long the channel took from key press to picture, and the average and slowest of the
+  last 20. Each one is also printed to the console (`[TunerBox] tune: ...`).
+- The guide reaches the screen 25 channels at a time, so the app keeps answering the remote while it loads.
+- When the Roku warns that memory is low, hidden screens' pictures and lists are let go, and (unless the guide
+  is open) listings that are over or more than 12 hours ahead. The next guide refresh brings those back.
+
+These need nothing from the server, so they work with every TunerBox version. Off-Roku check: `node tests/run-tune.js`.
+
 ## Screen fit (overscan)
 MENU > **Screen fit (overscan)** cycles 0% / 2.5% / 5% / 7.5% trimmed from each edge (default 2.5%).
 All on-screen UI (guide, banner, button bar, menu, Sports) is scaled into that safe area; full-screen

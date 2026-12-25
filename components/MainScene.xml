@@ -6,6 +6,7 @@
   <script type="text/brightscript" uri="pkg:/components/MainTimeshift.brs" />
   <script type="text/brightscript" uri="pkg:/components/MainDvr.brs" />
   <script type="text/brightscript" uri="pkg:/components/MainAlerts.brs" />
+  <script type="text/brightscript" uri="pkg:/components/MainTune.brs" />
   <interface>
     <field id="launchHost" type="string" alwaysNotify="true" onChange="onLaunchHost" />
     <field id="exitApp" type="boolean" alwaysNotify="true" />
@@ -13,6 +14,8 @@
     <field id="deepLink" type="assocarray" alwaysNotify="true" onChange="onDeepLink" />
     <!-- true when the TV is off / on another input (HDMI-CEC active source lost), from main.brs -->
     <field id="standby" type="boolean" alwaysNotify="true" onChange="onStandby" />
+    <!-- the Roku or this app is running low on memory, from main.brs: let go of what can be fetched again -->
+    <field id="memLow" type="boolean" alwaysNotify="true" onChange="onMemLow" />
   </interface>
   <children>
     <Rectangle id="bg" width="1920" height="1080" color="0x000000FF" />

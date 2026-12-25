@@ -18,6 +18,7 @@
     <function name="openOD" />
     <function name="reopenOD" />
     <function name="closeOD" />
+    <function name="freeMemory" />
     <!-- a movie's panel (and Pick a version) over another screen: { id } -->
     <function name="openMovie" />
   </interface>

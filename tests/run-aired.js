@@ -29,11 +29,11 @@ for (const file of ["source/utils.brs", "tests/aired.brs"]) {
 // Exercise the real request/reply handlers with lightweight SceneGraph stand-ins.
 for (const [file, names] of [
     ["components/GuideView.brs", ["wantAired", "onAirTimer", "onAirReply", "wantDesc", "onDescTimer", "onDescReply"]],
-    ["components/MainScene.brs", ["gotGuideAir", "gotGuideDesc"]]
+    ["components/MainScene.brs", ["gotGuideAir", "gotGuideDesc", "keepTasks"]]
 ]) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     for (const name of names) {
-        const match = source.match(new RegExp(`^sub ${name}\\([^\\n]*\\n[\\s\\S]*?^end sub`, "m"));
+        const match = source.match(new RegExp(`^(sub|function) ${name}\\([^\\n]*\\n[\\s\\S]*?^end \\1`, "m"));
         if (!match) throw new Error(`Missing ${name} in ${file}`);
         const scanned = new brs.lexer.Lexer().scan(match[0], file);
         const parsed = new brs.parser.Parser().parse(scanned.tokens);
