@@ -60,6 +60,8 @@ sub init()
     m.airWant = invalid
     m.wholeNum = CreateObject("roRegex", "^\d+$", "")
     m.holdKey = ""
+    m.holdMoved = false     ' a key held is moving the highlight: its details wait until it stops
+    m.holdPages = 0         ' REW / FF held: how many times it has paged so far
 
     m.favSet = {}
     m.chs = []
@@ -501,6 +503,7 @@ sub closeGuide()
     showArt(false)
     m.clockTimer.control = "stop"
     m.jumpTimer.control = "stop"
+    m.holdMoved = false     ' closing: no details to fill in
     holdStop()
     ' forget everything about where the user was scrolling
     m.fCell = invalid
@@ -712,6 +715,8 @@ sub applyFocus()
         m.airTimer.control = "stop"
         m.airWant = invalid
         pickerInfo()
+    else if m.holdMoved = true then
+        updateInfoHeld(pick)
     else
         updateInfo(pick)
     end if
@@ -832,7 +837,7 @@ sub onDescReply()
         end if
     end for
     ' the focused show is one of them: show its description now
-    if m.top.visible and not m.pick and m.fCell <> invalid and m.row >= 0 and m.row < m.view.Count() then
+    if m.top.visible and not m.pick and m.holdMoved <> true and m.fCell <> invalid and m.row >= 0 and m.row < m.view.Count() then
         if m.view[m.row] = r.idx then updateInfo(m.fCell)
     end if
 end sub
@@ -873,6 +878,31 @@ sub onAirReply()
     ' still on that show: its line now says when it first aired, or what is known without a date
     if m.top.visible and not m.pick and m.fCell <> invalid and m.fCell.prog <> invalid and m.row >= 0 and m.row < m.view.Count() then
         if m.view[m.row] = r.idx and m.fCell.prog.start = st then m.subLbl.text = plainText(subLineAired(m.fCell.prog, truthy(ch.flagsNew)))
+    end if
+end sub
+
+' while a key is held: just the title and the time. Nothing is measured, asked for or loaded for a show that's
+' only passed on the way; holdStop fills in the rest for the one it stops on.
+sub updateInfoHeld(c as Object)
+    m.descTimer.control = "stop"
+    m.descWant = invalid
+    m.airTimer.control = "stop"
+    m.airWant = invalid
+    m.artTimer.control = "stop"
+    m.artWant = ""
+    if m.artPic.visible then showArt(false)
+    m.badge.visible = false
+    if m.subLbl.text <> "" then m.subLbl.text = ""
+    if m.descLbl.text <> "" then m.descLbl.text = ""
+    ch = m.chs[m.view[m.row]]
+    chText = ch.numStr + " " + ch.name
+    m.titleLbl.width = m.TITLE_MAXW
+    if c.prog <> invalid then
+        setText(m.titleLbl, Left(c.prog.title, 60))
+        setText(m.metaLbl, fmtDay(c.prog.start) + "  " + fmtClock(c.prog.start) + dashSep() + fmtClock(c.prog.stop) + dotSep() + chText)
+    else
+        setText(m.titleLbl, ch.name)
+        setText(m.metaLbl, chText)
     end if
 end sub
 
@@ -1065,11 +1095,12 @@ sub commitJump()
     if buf <> "" then jumpToNumber(buf)
 end sub
 
-' ------------------------------------------------------------ arrows held
+' ------------------------------------------------------------ arrows and REW / FF held
 ' holding Up or Down keeps moving a channel at a time, Left or Right a show at a time (after a short pause,
-' so a tap is still one step)
+' so a tap is still one step). REW or FF keeps paging, two pages at a time once it has been held a while.
 sub holdStart(key as String)
     m.holdKey = key
+    m.holdPages = 0
     m.holdTimer.control = "stop"
     m.holdTimer.duration = 0.4
     m.holdTimer.control = "start"
@@ -1079,6 +1110,10 @@ sub holdStop()
     if m.holdKey = "" then return
     m.holdKey = ""
     m.holdTimer.control = "stop"
+    if m.holdMoved <> true then return
+    ' the details left out on the way (updateInfoHeld), for the show it stopped on
+    m.holdMoved = false
+    if m.top.visible and not m.pick and m.fCell <> invalid and m.row < m.view.Count() then updateInfo(m.fCell)
 end sub
 
 sub onHoldTimer()
@@ -1086,11 +1121,21 @@ sub onHoldTimer()
         holdStop()
         return
     end if
+    m.holdMoved = true
     sideways = (m.holdKey = "left" or m.holdKey = "right")
+    back = (m.holdKey = "rewind" or m.holdKey = "pageup")
+    paging = back or m.holdKey = "fastforward" or m.holdKey = "pagedown"
     if m.holdTimer.duration > 0.3 then
-        ' a show a step is a little slower than a channel: it often moves the hours shown, a bigger redraw
+        ' a show a step is a little slower than a channel: it often moves the hours shown, a bigger redraw.
+        ' A page is always a whole redraw, and needs a moment to be read.
         m.holdTimer.control = "stop"
-        if sideways then m.holdTimer.duration = 0.18 else m.holdTimer.duration = 0.1
+        if paging then
+            m.holdTimer.duration = 0.22
+        else if sideways then
+            m.holdTimer.duration = 0.18
+        else
+            m.holdTimer.duration = 0.1
+        end if
         m.holdTimer.control = "start"
     end if
     if sideways then
@@ -1101,6 +1146,16 @@ sub onHoldTimer()
         return
     end if
     before = m.row
+    if paging then
+        m.holdPages = m.holdPages + 1
+        rows = m.NROWS
+        if m.holdPages > 6 then rows = rows * 2
+        if back then rows = 0 - rows
+        moveRow(rows)
+        ' stops on the first or last channel
+        if m.row = before then holdStop()
+        return
+    end if
     ' held Up stops on the first channel (it doesn't carry on into the filter pills)
     if m.holdKey = "up" then moveRow(-1) else moveRow(1)
     if m.row = before then holdStop()
@@ -1160,8 +1215,10 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         holdStart("down")
     else if key = "rewind" or key = "pageup" then
         moveRow(0 - m.NROWS)
+        holdStart(key)
     else if key = "fastforward" or key = "pagedown" then
         moveRow(m.NROWS)
+        holdStart(key)
     else if key = "OK" then
         activate(false)
     else if key = "options" then

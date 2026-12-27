@@ -255,6 +255,7 @@ sub freeMemory()
 end sub
 
 sub reload()
+    themeRead()         ' (the scene calls this when the theme changes)
     if m.top.visible then load()
 end sub
 

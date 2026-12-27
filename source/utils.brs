@@ -519,6 +519,8 @@ end function
 
 ' the theme in use right now (set on the global node by main.brs and by MainScene when it changes)
 function themeName() as String
+    ' a screen keeps the name (themeInit): asking the global node for every colour drawn is slow
+    if m.themeNow <> invalid then return m.themeNow
     g = m.global
     if g <> invalid and g.hasField("theme") then return g.theme
     return "midnight"
@@ -656,8 +658,16 @@ sub themeWalk(node as Object, back as Object, fwd as Object, deep as Boolean)
     end for
 end sub
 
+' the theme's name, kept by each screen: read in its init, and again whenever the theme changes
+sub themeRead()
+    m.themeNow = invalid
+    m.themeNow = themeName()
+end sub
+
 ' first thing in each screen's init: its XML colours into the current theme
 sub themeInit()
+    themeRead()
+    if m.global <> invalid then m.global.observeFieldScoped("theme", "themeRead")
     if themeName() = "classic" then return
     themeWalk(m.top, {}, themeMap(themeName()), false)
 end sub

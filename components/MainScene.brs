@@ -3061,6 +3061,7 @@ sub applyTheme(name as String)
     old = themeName()
     if old = name then return
     m.global.theme = name
+    themeRead()
     themeWalk(m.top, themeReverse(themeMap(old)), themeMap(name), true)
     if m.mode = "home" then m.home.callFunc("reload")
 end sub

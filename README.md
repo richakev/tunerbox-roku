@@ -45,7 +45,7 @@ OK also opens it, FF opens the guide, Replay last channel,
 Play mute, * menu, Back exit prompt.
 Bar (top, as the web TV's): Left/Right + OK on Home, Guide, On Demand, Sports & Events, Search and More (Home only
 when Home is on). More has favorite on/off, Favorites, Last channel, Record this show, Mute, Show info and Menu.
-Guide: arrows move through programs/channels, REW/FF page, OK watch (now) or options (future),
+Guide: arrows move through programs/channels, REW/FF page (hold to keep paging, faster after a moment), OK watch (now) or options (future),
 * menu, Back return to previous channel.
 Guide filters (pills above the grid, as the web guide): Up on the first channel moves onto them. Left/Right
 goes along Favorites / All / Movies / Sports / News / Kids; a category filters as soon as it's highlighted,

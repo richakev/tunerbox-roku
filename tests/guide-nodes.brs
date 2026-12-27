@@ -13,11 +13,18 @@ sub main()
     _brs_.mockFunction("fmtClock", function(t as Integer) as String
         return t.ToStr()
     end function)
+    _brs_.mockFunction("fmtDay", function(t as Integer) as String
+        return "day"
+    end function)
     _brs_.mockFunction("nowEpoch", function() as Integer
         return 5000
     end function)
     _brs_.mockFunction("drawPicker")
     _brs_.mockFunction("applyFocus")
+    _brs_.mockFunction("updateInfo", sub(c as Object)
+        m.details = m.details + 1
+    end sub)
+    m.details = 0
     m.made = 0
     setupGuide(20)
     testScrollMakesNothing()
@@ -26,6 +33,8 @@ sub main()
     testRecMarks()
     testLayers()
     testQuestions()
+    testHoldPages()
+    testHeldDetails()
     if m.failed = invalid then
         print "PASS: guide node reuse"
     else
@@ -128,6 +137,103 @@ sub testQuestions()
     addPast({ "0": [{ start: 1800, stop: 3600, title: "Earlier", cat: "", teams: "" }, { start: 3600, stop: 5400, title: "Dup", cat: "", teams: "" }] })
     check(m.chs[0].programs.Count(), 7, "an earlier show added, one it had isn't doubled")
     check(m.chs[0].programs[0].title, "Earlier", "in time order")
+end sub
+
+' REW / FF: a click is one page; held, it keeps paging, two pages at a time after a while
+sub testHoldPages()
+    setupGuide(100)
+    m.pick = false
+    m.fCell = {}
+    m.holdKey = ""
+    m.holdTimer = { duration: 0.4, control: "" }
+    check(onKeyEvent("fastforward", true), true, "FF taken")
+    check(m.row, 6, "a click is one page")
+    onKeyEvent("fastforward", false)
+    check(m.holdKey, "", "let go: no more paging")
+    onHoldTimer()
+    check(m.row, 6, "nothing moves after it's let go")
+
+    m.fCell = {}
+    onKeyEvent("fastforward", true)
+    for i = 1 to 6
+        m.fCell = {}            ' applyFocus is faked: it would set this
+        onHoldTimer()
+    end for
+    check(m.row, 48, "held: a page a step")
+    check(m.holdTimer.duration < 0.3, true, "held: quicker than the first pause")
+    m.fCell = {}
+    onHoldTimer()
+    check(m.row, 60, "held a while: two pages a step")
+    for i = 1 to 10
+        m.fCell = {}
+        onHoldTimer()
+    end for
+    check(m.row, 99, "stops on the last channel")
+    check(m.holdKey, "", "and stops paging there")
+
+    m.fCell = {}
+    onKeyEvent("rewind", true)
+    check(m.row, 93, "REW: a page back")
+    m.fCell = {}
+    onHoldTimer()
+    check(m.row, 87, "REW held: another, one page a step again")
+    for i = 1 to 20
+        m.fCell = {}
+        onHoldTimer()
+    end for
+    check(m.row, 0, "stops on the first channel")
+    check(m.pick, false, "not on the filter pills")
+end sub
+
+' held: only the title and time on the way, the rest once when it stops (and not when the guide closes)
+sub testHeldDetails()
+    setupGuide(100)
+    m.details = 0
+    m.fCell = {}
+    onKeyEvent("down", true)
+    onKeyEvent("down", false)
+    check(m.details, 0, "a tap: applyFocus already did the details")
+    m.fCell = {}
+    onKeyEvent("down", true)
+    m.fCell = {}
+    onHoldTimer()
+    check(m.holdMoved, true, "held: details wait")
+    m.fCell = {}
+    onHoldTimer()
+    check(m.details, 0, "none on the way")
+    m.fCell = {}
+    onKeyEvent("down", false)
+    check(m.details, 1, "let go: filled in once")
+    check(m.holdMoved, false, "and back to normal")
+
+    for each k in ["titleLbl", "subLbl", "metaLbl", "descLbl", "artPic", "badge"]
+        m[k] = fakeNode(k)
+        m[k].text = "old"
+    end for
+    for each k in ["descTimer", "airTimer", "artTimer", "previewTimer", "clockTimer", "jumpTimer"]
+        m[k] = { control: "start" }
+    end for
+    m.jumpLbl = fakeNode("Label")
+    m.TITLE_MAXW = 900
+    m.DESC_W = 1000
+    m.ART_W = 200
+    m.row = 4
+    updateInfoHeld({ prog: m.chs[4].programs[1] })
+    check(m.titleLbl.text, "Show 4-1", "held: the title")
+    check(Instr(1, m.metaLbl.text, "5 Ch 5") > 0, true, "held: the channel")
+    check(m.subLbl.text + m.descLbl.text, "", "held: nothing left from the show before")
+    check(m.artPic.visible, false, "held: no picture")
+    check(m.descTimer.control + m.airTimer.control + m.artTimer.control, "stopstopstop", "held: nothing asked for")
+    updateInfoHeld({ prog: invalid })
+    check(m.titleLbl.text, "Ch 5", "held: no listing")
+
+    m.fCell = {}
+    m.holdKey = "down"
+    m.holdMoved = true
+    m.top.setFocus = sub(on as Boolean)
+    end sub
+    closeGuide()
+    check(m.details, 1, "closing doesn't fill them in")
 end sub
 
 sub testScrollMakesNothing()

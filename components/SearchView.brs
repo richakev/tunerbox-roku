@@ -56,6 +56,36 @@ sub init()
     m.kcol = 0
     m.sel = 0
     m.top0 = 0
+    searchNodesInit()
+end sub
+
+' The keys' and rows' nodes are made once and kept: a press repaints only what looks different (the key left and
+' the key reached, the row left and the row reached). Making them all again each time was slow on older Rokus.
+sub searchNodesInit()
+    m.keyNodes = []
+    for each k in m.keys
+        x = m.KX + k.col * (m.KW + m.KGAP)
+        y = m.KY + k.row * (m.KH + m.KGAP)
+        w = k.span * m.KW + (k.span - 1) * m.KGAP
+        n = { size: 32, look: "" }
+        if k.span > 1 then n.size = 28
+        n.bg = pvBox(m.keysGroup, x, y, w, m.KH, thm("0x16306AFF"), "")
+        n.lbl = mkLabel(x, y, w, m.KH, k.t, n.size, false, thm("0xFFFFFFFF"))
+        n.lbl.horizAlign = "center"
+        m.keysGroup.appendChild(n.lbl)
+        m.keyNodes.Push(n)
+    end for
+
+    m.resGroup = m.rowsGroup.createChild("Group")
+    m.recGroup = m.rowsGroup.createChild("Group")
+    m.resGroup.visible = false
+    m.recGroup.visible = false
+    m.resNodes = []         ' one per row shown (made as they're needed)
+    m.recHead = mkLabel(m.ROW_X, m.ROW_Y, m.ROW_W, 40, "RECENT SEARCHES", 22, true, thm("0xA9BEE8FF"))
+    m.recGroup.appendChild(m.recHead)
+    m.recNodes = []
+    m.openNo = 0            ' goes up when Search opens: everything is painted again (the theme may have changed)
+    m.paintNo = 0           ' goes up with new results: the rows are
 end sub
 
 ' ------------------------------------------------------------ open / close
@@ -70,6 +100,7 @@ sub openSearch()
     m.kcol = 0
     m.sel = 0
     m.top0 = 0
+    m.openNo = m.openNo + 1
     m.top.visible = true
     m.top.setFocus(true)
     render()
@@ -87,6 +118,7 @@ sub onResults()
     ' ignore stale results for an older query
     if r.query <> m.q then return
     m.items = r.items
+    m.paintNo = m.paintNo + 1
     m.sel = 0
     m.top0 = 0
     ' a recent search picked: straight into its results
@@ -209,28 +241,35 @@ sub render()
 end sub
 
 sub drawKeys()
-    m.keysGroup.removeChildrenIndex(m.keysGroup.getChildCount(), 0)
     cur = keyAt(m.krow, m.kcol)
-    for i = 0 to m.keys.Count() - 1
-        k = m.keys[i]
-        x = m.KX + k.col * (m.KW + m.KGAP)
-        y = m.KY + k.row * (m.KH + m.KGAP)
-        w = k.span * m.KW + (k.span - 1) * m.KGAP
+    for i = 0 to m.keyNodes.Count() - 1
+        n = m.keyNodes[i]
         sel = (i = cur and m.focus = "keys")
-        if sel then
-            bg = thm("0xFFC845FF")
-            tc = thm("0x111111FF")
-        else
-            bg = thm("0x16306AFF")
-            tc = thm("0xFFFFFFFF")
+        look = lookOf(i, sel)
+        if n.look <> look then
+            n.look = look
+            if sel then
+                n.bg.blendColor = thm("0xFFC845FF")
+                n.lbl.color = thm("0x111111FF")
+            else
+                n.bg.blendColor = thm("0x16306AFF")
+                n.lbl.color = thm("0xFFFFFFFF")
+            end if
+            setBold(n.lbl, sel, n.size)
         end if
-        pvBox(m.keysGroup, x, y, w, m.KH, bg, "")
-        size = 32
-        if k.span > 1 then size = 28
-        l = mkLabel(x, y, w, m.KH, k.t, size, sel, tc)
-        l.horizAlign = "center"
-        m.keysGroup.appendChild(l)
     end for
+end sub
+
+' what a node set shows: the same as last time means there's nothing to repaint
+function lookOf(i as Integer, sel as Boolean) as String
+    s = m.openNo.ToStr() + ":" + i.ToStr()
+    if sel then s = s + ":sel"
+    return s
+end function
+
+sub setBold(lbl as Object, bold as Boolean, size as Integer)
+    if bold then lbl.font = "font:MediumBoldSystemFont" else lbl.font = "font:MediumSystemFont"
+    lbl.font.size = size
 end sub
 
 function whenText(t as Integer) as String
@@ -240,9 +279,11 @@ function whenText(t as Integer) as String
 end function
 
 sub drawRows()
-    m.rowsGroup.removeChildrenIndex(m.rowsGroup.getChildCount(), 0)
     n = m.items.Count()
-    if m.q.Trim() = "" then
+    blank = (m.q.Trim() = "")
+    m.resGroup.visible = (n > 0 and not blank)
+    m.recGroup.visible = (blank and m.recent.Count() > 0)
+    if blank then
         m.countLbl.text = ""
         if m.recent.Count() = 0 then
             m.msgLbl.text = "Type a channel name, show title or movie"
@@ -275,27 +316,55 @@ sub drawRows()
 
     for r = 0 to m.NROWS - 1
         i = m.top0 + r
-        if i >= n then exit for
-        drawRow(m.items[i], r, (i = m.sel and m.focus = "results"))
+        if i < n then
+            sel = (i = m.sel and m.focus = "results")
+            row = resRow(r)
+            row.grp.visible = true
+            look = lookOf(i, sel) + ":" + m.paintNo.ToStr()
+            if row.look <> look then
+                row.look = look
+                drawRow(row, m.items[i], sel)
+            end if
+        else if r < m.resNodes.Count() then
+            m.resNodes[r].grp.visible = false
+        end if
     end for
 end sub
 
 ' nothing typed yet: the last searches, as Search On Demand lists them
 sub drawRecent()
-    g = m.rowsGroup
-    g.appendChild(mkLabel(m.ROW_X, m.ROW_Y, m.ROW_W, 40, "RECENT SEARCHES", 22, true, thm("0xA9BEE8FF")))
-    y = m.ROW_Y + 54
+    m.recHead.color = thm("0xA9BEE8FF")
     for i = 0 to m.recent.Count() - 1
-        sel = (m.focus = "recent" and m.rsel = i)
-        c = thm("0xFFFFFFFF")
-        if sel then
-            pvBox(g, m.ROW_X, y, m.ROW_W, 66, thm("0xFFC845FF"), "")
-            c = thm("0x111111FF")
-        else
-            pvBox(g, m.ROW_X, y, m.ROW_W, 66, thm("0x16306AFF"), "")
+        if i >= m.recNodes.Count() then
+            y = m.ROW_Y + 54 + i * 76
+            nd = { look: "" }
+            nd.bg = pvBox(m.recGroup, m.ROW_X, y, m.ROW_W, 66, thm("0x16306AFF"), "")
+            nd.lbl = mkLabel(m.ROW_X + 24, y, m.ROW_W - 48, 66, "", 30, false, thm("0xFFFFFFFF"))
+            m.recGroup.appendChild(nd.lbl)
+            m.recNodes.Push(nd)
         end if
-        g.appendChild(mkLabel(m.ROW_X + 24, y, m.ROW_W - 48, 66, anyStr(m.recent[i]), 30, sel, c))
-        y = y + 66 + 10
+        n = m.recNodes[i]
+        sel = (m.focus = "recent" and m.rsel = i)
+        ' the words too: the list changes when a search is remembered
+        look = lookOf(i, sel) + ":" + anyStr(m.recent[i])
+        if n.look <> look then
+            n.look = look
+            if sel then
+                n.bg.blendColor = thm("0xFFC845FF")
+                n.lbl.color = thm("0x111111FF")
+            else
+                n.bg.blendColor = thm("0x16306AFF")
+                n.lbl.color = thm("0xFFFFFFFF")
+            end if
+            setBold(n.lbl, sel, 30)
+            n.lbl.text = plainText(anyStr(m.recent[i]))
+        end if
+        n.bg.visible = true
+        n.lbl.visible = true
+    end for
+    for i = m.recent.Count() to m.recNodes.Count() - 1
+        m.recNodes[i].bg.visible = false
+        m.recNodes[i].lbl.visible = false
     end for
 end sub
 
@@ -315,12 +384,34 @@ function feedBadge(f as Object) as Object
     return { t: "EVENT", c: thm("0x3B5B96FF") }
 end function
 
-sub drawRow(it as Object, r as Integer, selected as Boolean)
-    y = m.ROW_Y + r * m.ROW_H
+' result row r's nodes (made the first time a row that far down is shown), in a group that sits at the row
+function resRow(r as Integer) as Object
     h = m.ROW_H - 6
-    x0 = m.ROW_X
+    while m.resNodes.Count() <= r
+        n = { look: "" }
+        n.grp = m.resGroup.createChild("Group")
+        n.grp.translation = [m.ROW_X, m.ROW_Y + m.resNodes.Count() * m.ROW_H]
+        n.bg = pvBox(n.grp, 0, 0, m.ROW_W, h, thm("0xFFC845FF"), "")
+        n.badgeBg = pvBox(n.grp, 24, 14, 60, h - 28, thm("0x2F5FC0FF"), "")
+        n.badge = mkLabel(24, 16, 60, h - 32, "", 22, false, thm("0xFFFFFFFF"))
+        n.badge.horizAlign = "center"
+        n.num = mkLabel(0, 0, 130, h, "", 32, true, thm("0xFFC845FF"))
+        n.title = mkLabel(0, 0, 0, h, "", 32, false, thm("0xFFFFFFFF"))
+        n.subt = mkLabel(0, 0, 0, h, "", 26, false, thm("0xA9BEE8FF"))
+        n.right = mkLabel(m.ROW_W - 424, 0, 400, h, "", 26, false, thm("0xAFC8F5FF"))
+        n.right.horizAlign = "right"
+        for each k in ["badge", "num", "title", "subt", "right"]
+            n.grp.appendChild(n[k])
+        end for
+        m.resNodes.Push(n)
+    end while
+    return m.resNodes[r]
+end function
+
+sub drawRow(row as Object, it as Object, selected as Boolean)
+    row.bg.visible = selected
     if selected then
-        pvBox(m.rowsGroup, x0, y, m.ROW_W, h, thm("0xFFC845FF"), "")
+        row.bg.blendColor = thm("0xFFC845FF")
         tc = thm("0x111111FF")
         nc = thm("0x111111FF")
         rc = thm("0x222222FF")
@@ -333,9 +424,9 @@ sub drawRow(it as Object, r as Integer, selected as Boolean)
         sc = thm("0xA9BEE8FF")
         bb = thm("0x2F5FC0FF")
     end if
-    tx = x0 + 24
-    rw = 400
-    rightX = x0 + m.ROW_W - rw - 24
+    ' x inside the row's group
+    tx = 24
+    rightX = m.ROW_W - 424
     right = sv(it.right)
 
     if it.k = "ch" then
@@ -360,39 +451,58 @@ sub drawRow(it as Object, r as Integer, selected as Boolean)
     end if
     bw = Len(badge) * 13 + 28
     if bw < 60 then bw = 60
-    pvBox(m.rowsGroup, tx, y + 14, bw, h - 28, bg, "")
-    bl = mkLabel(tx, y + 16, bw, h - 32, badge, 22, false, thm("0xFFFFFFFF"))
-    bl.horizAlign = "center"
-    m.rowsGroup.appendChild(bl)
+    row.badgeBg.width = bw
+    row.badgeBg.blendColor = bg
+    row.badge.width = bw
+    row.badge.color = thm("0xFFFFFFFF")
+    row.badge.text = plainText(badge)
     tx = tx + bw + 20
 
+    row.num.visible = (it.k = "ch")
     if it.k = "ch" then
-        m.rowsGroup.appendChild(mkLabel(tx, y, 130, h, it.num, 32, true, nc))
+        row.num.translation = [tx, 0]
+        row.num.color = nc
+        row.num.text = plainText(it.num)
         tx = tx + 140
         title = sv(it.name)
     else
         title = sv(it.title)
     end if
     maxW = rightX - 20 - tx
-    if right = "" then maxW = x0 + m.ROW_W - 24 - tx
-    tl = mkLabel(tx, y, 0, h, title, 32, false, tc)
-    m.rowsGroup.appendChild(tl)
-    tw = tl.boundingRect().width
-    if tw <= 0 then tw = Len(title) * 16
+    if right = "" then maxW = m.ROW_W - 24 - tx
+    tl = row.title
+    tl.translation = [tx, 0]
+    tl.color = tc
+    tl.width = 0
+    tl.text = plainText(title)
+    ' the title's own width, measured once per result
+    tw = it.tw
+    if tw = invalid then
+        tw = tl.boundingRect().width
+        if tw <= 0 then tw = Len(title) * 16 else it.tw = tw
+    end if
     if tw > maxW then
         tl.width = maxW
         tw = maxW
     end if
     subt = sv(it.sub)
+    showSub = false
     if subt <> "" then
         sx = tx + tw + 12
         sw = tx + maxW - sx
-        if sw > 60 then m.rowsGroup.appendChild(mkLabel(sx, y, sw, h, Chr(183) + " " + subt, 26, false, sc))
+        if sw > 60 then
+            row.subt.translation = [sx, 0]
+            row.subt.width = sw
+            row.subt.color = sc
+            row.subt.text = plainText(Chr(183) + " " + subt)
+            showSub = true
+        end if
     end if
+    row.subt.visible = showSub
+    row.right.visible = (right <> "")
     if right <> "" then
-        rl = mkLabel(rightX, y, rw, h, right, 26, false, rc)
-        rl.horizAlign = "right"
-        m.rowsGroup.appendChild(rl)
+        row.right.color = rc
+        row.right.text = plainText(right)
     end if
 end sub
 
